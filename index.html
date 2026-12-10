@@ -1,0 +1,2936 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#17212b">
+  <title>Chats</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Firebase (SDK compat, versión fija que sí existe) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <!-- React & Babel CDNs -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+    html, body { background: #0e1621; }
+    body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-tap-highlight-color: transparent; }
+
+    @keyframes stickerPop { 0% { transform: scale(.3) rotate(-12deg); opacity: 0; } 60% { transform: scale(1.18) rotate(4deg); opacity: 1; } 100% { transform: scale(1) rotate(0); } }
+    .sticker-pop { animation: stickerPop .45s cubic-bezier(.2,1.4,.4,1); }
+    .sticker-glyph { filter: drop-shadow(0 2px 4px rgba(0,0,0,.35)); }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .animate-fade-in { animation: fadeIn .25s ease both; }
+    @keyframes bubbleIn { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+    .bubble-in { animation: bubbleIn .16s ease-out both; }
+
+    /* Fondo del chat estilo Telegram (patrón sutil) */
+    .tg-chat-bg {
+      background-color: #0e1621;
+      background-image:
+        radial-gradient(rgba(255,255,255,.04) 1.2px, transparent 1.3px),
+        radial-gradient(rgba(255,255,255,.025) 1.2px, transparent 1.3px);
+      background-size: 28px 28px;
+      background-position: 0 0, 14px 14px;
+    }
+
+    /* Barras de scroll finas */
+    .tg *::-webkit-scrollbar { width: 6px; height: 6px; }
+    .tg *::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 6px; }
+    .tg *::-webkit-scrollbar-track { background: transparent; }
+
+    /* ---- Tema Telegram para las pantallas internas (ajustes, stickers, rachas, grupos...) ----
+       Reasigna la paleta ámbar/zinc original a los colores de Telegram modo oscuro. */
+    .tg .bg-amber-400 { background-color: #5288c1; color: #fff; }
+    .tg .bg-amber-400.text-black { color: #fff; }
+    .tg .hover\:bg-amber-300:hover { background-color: #6397d2; }
+    .tg .text-amber-400, .tg .text-amber-300, .tg .hover\:text-amber-400:hover { color: #6ab3f3; }
+    .tg .text-amber-200\/90, .tg .text-amber-100 { color: #cfe4f8; }
+    .tg .bg-amber-400\/10, .tg .bg-amber-400\/15 { background-color: rgba(82,136,193,.16); }
+    .tg .border-amber-400\/20, .tg .border-amber-400\/30 { border-color: rgba(82,136,193,.4); }
+    .tg .focus\:border-amber-400:focus { border-color: #5288c1; }
+    .tg .shadow-amber-400\/20 { --tw-shadow-color: rgba(82,136,193,.25); }
+    .tg .accent-amber-400 { accent-color: #5288c1; }
+    .tg .bg-zinc-900\/60, .tg .bg-zinc-900 { background-color: #17212b; }
+    .tg .bg-zinc-950\/60, .tg .bg-zinc-950\/40, .tg .bg-zinc-950\/80, .tg .bg-zinc-950 { background-color: #0e1621; }
+    .tg .bg-zinc-800, .tg .bg-zinc-800\/80 { background-color: #243447; }
+    .tg .border-zinc-800\/80, .tg .border-zinc-800\/60, .tg .border-zinc-800 { border-color: #1f2d3b; }
+    .tg .border-zinc-700, .tg .hover\:border-zinc-700:hover { border-color: #31475c; }
+    .tg .text-zinc-400, .tg .text-zinc-500 { color: #8596a8; }
+    .tg .text-zinc-300 { color: #c3cfda; }
+    .tg .placeholder-zinc-600::placeholder { color: #566879; }
+  </style>
+</head>
+<body class="bg-[#0e1621] text-slate-100 antialiased selection:bg-[#2b5278] selection:text-white">
+
+  <div id="root"></div>
+
+  <script type="text/babel">
+
+    const { useState, useEffect, createContext, useContext } = React;
+
+    // ---------- Firebase ----------
+    // La configuración de Firebase es pública (no es un secreto); la seguridad real está en las reglas de Firestore.
+    const firebaseConfig = {
+      apiKey: "AIzaSyDrL_BuCs7953YKJICp-INVlUtmmM4Gheg",
+      authDomain: "michatapp-94a6a.firebaseapp.com",
+      projectId: "michatapp-94a6a",
+      storageBucket: "michatapp-94a6a.firebasestorage.app",
+      messagingSenderId: "36400042816",
+      appId: "1:36400042816:web:f2d08903aea199ceb5a0a5",
+      measurementId: "G-QT2BY4BRKK"
+    };
+    const fbReady = typeof firebase !== 'undefined' && !!firebase.initializeApp;
+    let auth = null, db = null;
+    if (fbReady) {
+      if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+      auth = firebase.auth();
+      db = firebase.firestore();
+    }
+    const serverTs = () => firebase.firestore.FieldValue.serverTimestamp();
+
+    const sanitizeUsername = (v) => v.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20);
+    const defaultUsername = (email) => sanitizeUsername((email || '').split('@')[0]) || 'user';
+
+    // ---------- Admin panel ----------
+    // La contraseña 7890 solo es una puerta en la pantalla. La seguridad REAL es que
+    // las reglas de Firestore solo dejan administrar a tu cuenta de Google (tu correo).
+    const ADMIN_PASSWORD = '7890';
+
+    const RANKS = {
+      member:    { labelKey: 'rankMember',    cls: 'bg-zinc-800/80 text-zinc-300 border-zinc-700' },
+      vip:       { labelKey: 'rankVip',       cls: 'bg-violet-400/10 text-violet-300 border-violet-400/30' },
+      moderator: { labelKey: 'rankModerator', cls: 'bg-sky-400/10 text-sky-300 border-sky-400/30' },
+      admin:     { labelKey: 'rankAdmin',     cls: 'bg-amber-400/10 text-amber-400 border-amber-400/20' }
+    };
+    const COLOR_PRESETS = ['#fbbf24', '#f87171', '#fb923c', '#34d399', '#38bdf8', '#a78bfa', '#f472b6', '#ffffff'];
+    const DEFAULT_ADMIN_INFO = { rank: 'member', verified: false, nameColor: '', suspended: false };
+
+    const hasRank = (r) => Object.prototype.hasOwnProperty.call(RANKS, r);
+    const safeColor = (c) => (/^#[0-9a-fA-F]{6}$/.test(c || '') ? c : undefined);
+    const getAdminInfo = (data, uid) => ({ ...DEFAULT_ADMIN_INFO, ...((data && data[uid]) || {}) });
+
+    // Keeps only valid admin fields
+    const cleanAdminPatch = (patch) => {
+      const clean = {};
+      if ('rank' in patch && hasRank(patch.rank)) clean.rank = patch.rank;
+      if ('verified' in patch) clean.verified = !!patch.verified;
+      if ('suspended' in patch) clean.suspended = !!patch.suspended;
+      if ('nameColor' in patch) clean.nameColor = safeColor(patch.nameColor) || '';
+      return clean;
+    };
+
+    // El usuario público se genera a partir del NOMBRE (nunca del correo) + 4 dígitos, p. ej. juan_perez4821
+    const makeUsername = (seed) => {
+      let base = String(seed || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, '_');
+      base = sanitizeUsername(base).slice(0, 15);
+      if (base.length < 3) base = 'user';
+      return base + String(Math.floor(1000 + Math.random() * 9000));
+    };
+    // ¿El usuario actual es el viejo, derivado del correo (p. ej. juanperez o juanperez123)?
+    const isEmailDerivedUsername = (username, email) => {
+      const base = defaultUsername(email);
+      if (!username || !base || base === 'user') return false;
+      return username === base || (username.length === Math.min(base.length, 16) + 3 && username.indexOf(base.slice(0, 16)) === 0 && /^\d{3}$/.test(username.slice(-3)));
+    };
+
+    // Creates the user's document the first time they sign in (and claims a unique @username)
+    const ensureUserDoc = async (u) => {
+      const ref = db.collection('users').doc(u.uid);
+      const snap = await ref.get();
+      if (snap.exists) return snap.data();
+      let lastErr = null;
+      for (let i = 0; i < 6; i++) {
+        const username = makeUsername(u.displayName);
+        const data = {
+          name: (u.displayName || 'Usuario').slice(0, 40),
+          username,
+          picture: u.photoURL || '',
+          joined: serverTs(),
+          rank: 'member',
+          verified: false,
+          nameColor: '',
+          suspended: false
+        };
+        const batch = db.batch();
+        batch.set(db.collection('usernames').doc(username), { uid: u.uid });
+        batch.set(ref, data);
+        try {
+          await batch.commit();
+          return { ...data, joined: null };
+        } catch (e) {
+          lastErr = e;
+          if (e.code !== 'permission-denied') throw e; // permission-denied here usually = username already taken
+        }
+      }
+      throw lastErr;
+    };
+
+    const tsToDate = (v) => {
+      try { return v && v.toDate ? v.toDate().toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10); }
+      catch (e) { return ''; }
+    };
+
+    const formatMsgTime = (ts, lang) => {
+      try {
+        return new Date(ts).toLocaleString(lang === 'es' ? 'es-MX' : 'en-US', {
+          day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+        });
+      } catch (e) { return ''; }
+    };
+
+    const VerifiedBadge = ({ title }) => (
+      <svg viewBox="0 0 24 24" className="inline-block w-4 h-4 ml-1 align-text-bottom" role="img" aria-label={title}>
+        <title>{title}</title>
+        <circle cx="12" cy="12" r="10" fill="#38bdf8" />
+        <path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#04111c" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+
+    const RankBadge = ({ rank, t }) => {
+      const r = hasRank(rank) ? RANKS[rank] : RANKS.member;
+      return (
+        <span className={`text-[10px] px-2.5 py-1 rounded-full border font-medium ${r.cls}`}>{t[r.labelKey]}</span>
+      );
+    };
+
+    const UserName = ({ name, info, t }) => (
+      <span style={{ color: safeColor(info.nameColor) }}>
+        {name}
+        {info.verified && <VerifiedBadge title={t.verified} />}
+      </span>
+    );
+
+    const SwitchBtn = ({ checked, onChange, disabled, onClass = 'bg-amber-400' }) => (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+          checked ? onClass : 'bg-zinc-800'
+        } ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+      >
+        <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-black shadow transition duration-200 ease-in-out ${checked ? 'translate-x-5' : 'translate-x-0'}`} />
+      </button>
+    );
+
+    // Translation Dictionary
+    const translations = {
+      es: {
+        menu: "Menú",
+        dashboard: "Dashboard",
+        user: "Usuario",
+        messages: "Mensajes",
+        fileManager: "Stickers",
+        setting: "Configuración",
+        logout: "Cerrar Sesión",
+        workspace: "Espacio de Trabajo",
+        connected: "Conectado",
+        welcomeBack: "Bienvenido de nuevo",
+        enterCredentials: "Ingresa tus credenciales para acceder a tu cuenta",
+        emailAddress: "Correo Electrónico",
+        password: "Contraseña",
+        rememberMe: "Recordarme",
+        forgotPassword: "¿Olvidaste tu contraseña?",
+        signIn: "Iniciar Sesión",
+        orContinueWith: "O CONTINÚA CON",
+        noAccount: "¿No tienes una cuenta?",
+        signUp: "Regístrate",
+        // Messages
+        messageCenter: "Centro de Mensajes",
+        anonActiveDesc: "Envía mensajes sin revelar tu identidad ni tu dirección de correo.",
+        identActiveDesc: "Tus mensajes mostrarán tu nombre de usuario como remitente.",
+        anonBadge: "100% Anónimo",
+        publicBadge: "Identidad Visible",
+        sendMessage: "Enviar Mensaje",
+        sendAnon: "Enviar Anónimamente",
+        privacyNoticeAnon: "Tu correo e identidad permanecerán ocultos. El destinatario solo verá el mensaje.",
+        privacyNoticeIdent: "Tu mensaje mostrará tu nombre de usuario como remitente. Tu correo no se muestra.",
+        recipientLabel: "Usuario / ID Destinatario",
+        recipientPlaceholder: "Ej. @usuario",
+        recipientHint: "Escribe el @usuario (o el nombre) de alguien ya registrado.",
+        messageLabel: "Mensaje",
+        messagePlaceholder: "Escribe tu mensaje aquí...",
+        sentAnonStatus: "Enviado Anónimamente",
+        sentIdentStatus: "Enviado Identificado",
+        messageHistory: "Historial de Mensajes",
+        noMessages: "Aún no tienes mensajes. Envía uno a otro usuario registrado.",
+        fromUser: "De:",
+        toUser: "Para:",
+        // Settings
+        settingsTitle: "Ajustes del Sistema",
+        settingsDesc: "Personaliza el idioma y las opciones de privacidad de tu cuenta",
+        languageSetting: "Idioma de la Aplicación",
+        languageDesc: "Selecciona el idioma preferido para la interfaz de usuario",
+        anonSetting: "Mensajes Anónimos",
+        anonSettingDesc: "Permite ocultar tu identidad al enviar mensajes a otros usuarios",
+        enabled: "Activado",
+        disabled: "Desactivado",
+        saveChanges: "Guardar Cambios",
+        settingsSaved: "¡Ajustes actualizados correctamente!",
+        // Overview Section
+        liveOverview: "Vista General",
+        totalUsage: "Uso Total",
+        activeItems: "Ítems Activos",
+        systemStatus: "Estado del Sistema",
+        optimal: "Óptimo",
+        operational: "Todos los servicios funcionando",
+        recentActivity: "Actividad Reciente en",
+        completed: "Completado",
+        // Users
+        registeredUsers: "Usuarios Registrados",
+        usersDesc: "Personas registradas en la web (inicio de sesión con Google)",
+        searchUsers: "Buscar por nombre o usuario...",
+        usersCount: "usuarios",
+        colUser: "Usuario",
+        colRole: "Rol",
+        colStatus: "Estado",
+        colJoined: "Registro",
+        roleAdmin: "Admin",
+        roleMember: "Miembro",
+        statusOnline: "En línea",
+        statusOffline: "Desconectado",
+        youBadge: "Tú",
+        noUsersFound: "No se encontraron usuarios.",
+        googleError: "No se pudo iniciar sesión con Google. Intenta de nuevo.",
+        // Profile
+        profileTitle: "Perfil",
+        profileDesc: "Cambia tu foto, tu nombre para mostrar y tu nombre de usuario",
+        changePhoto: "Cambiar foto",
+        removePhoto: "Quitar foto personalizada",
+        displayNameLabel: "Nombre para mostrar",
+        displayNamePlaceholder: "Tu nombre",
+        usernameLabel: "Nombre de usuario",
+        usernameHint: "De 3 a 20 caracteres: letras minúsculas, números, punto y guion bajo.",
+        emailReadonly: "Correo (no se puede cambiar)",
+        saveProfile: "Guardar Perfil",
+        profileSaved: "¡Perfil actualizado!",
+        errNameEmpty: "Escribe un nombre para mostrar.",
+        errUsername: "El usuario debe tener de 3 a 20 caracteres (letras minúsculas, números, . y _).",
+        photoInvalid: "Ese archivo no es una imagen válida.",
+        photoTooBig: "La imagen es demasiado grande (máximo 15 MB).",
+        saveFailed: "No se pudo guardar el perfil. Prueba con una foto más pequeña.",
+        comingSoon: "Pronto",
+        emailLoginSoon: "El inicio de sesión con correo y contraseña y con Apple estará disponible pronto. Por ahora, entra con Google.",
+        // Admin
+        adminPanel: "Panel de Administrador",
+        adminLockedDesc: "Zona protegida. Escribe la contraseña de administrador para entrar.",
+        adminUnlockedDesc: "Gestiona los rangos, la verificación, los colores y las cuentas de los usuarios.",
+        adminPasswordPlaceholder: "Contraseña de administrador",
+        adminEnter: "Entrar",
+        adminWrongPassword: "Contraseña incorrecta.",
+        adminLock: "Bloquear panel",
+        adminModeBadge: "Modo admin",
+        adminStatUsers: "Usuarios",
+        adminStatVerified: "Verificados",
+        adminStatAdmins: "Admins",
+        adminStatSuspended: "Suspendidos",
+        adminSearch: "Buscar usuario...",
+        adminRank: "Rango",
+        adminVerified: "Verificado",
+        adminSuspend: "Suspender cuenta",
+        adminNameColor: "Color del nombre",
+        adminColorReset: "Quitar color",
+        adminCustomColor: "Otro color",
+        adminRemove: "Eliminar de la lista",
+        adminConfirmRemove: "¿Eliminar a este usuario de la lista? Podrá volver a aparecer si inicia sesión con Google.",
+        adminResetAll: "Restablecer todo",
+        adminConfirmReset: "¿Quitar todos los rangos, verificaciones, colores y suspensiones?",
+        adminNoUsers: "No hay usuarios que mostrar.",
+        adminLocalNote: "Los cambios se guardan en Firebase para todos los usuarios.",
+        adminCantSelf: "No puedes suspender ni eliminar tu propia cuenta.",
+        rankMember: "Miembro",
+        rankVip: "VIP",
+        rankModerator: "Moderador",
+        rankAdmin: "Admin",
+        verified: "Verificado",
+        suspendedBadge: "Suspendido",
+        accountSuspended: "Esta cuenta está suspendida.",
+        msgUserNotFound: "Ese usuario no existe. El mensaje no se envió.",
+        msgUserAmbiguous: "Hay varios usuarios con ese nombre. Usa su @usuario.",
+        msgSendFailed: "No se pudo enviar el mensaje. Intenta de nuevo.",
+        msgSent: "Mensaje enviado.",
+        receivedStatus: "Recibido",
+        anonymousSender: "Anónimo",
+        unknownUser: "Usuario eliminado",
+        errUsernameTaken: "Ese nombre de usuario ya está en uso.",
+        adminNotOwner: "Esta cuenta no es la del dueño de la página. Entra con tu cuenta de Google de administrador.",
+        fbLoadError: "No se pudo cargar Firebase. Revisa tu conexión y recarga la página.",
+        fbDomainError: "Dominio no autorizado: agrega zxr7y.github.io en Firebase → Authentication → Configuración → Dominios autorizados.",
+        fbDbError: "No se pudo conectar con la base de datos. Revisa que las reglas de Firestore estén publicadas.",
+        loadingApp: "Cargando...",
+        tgChats: "Chats",
+        tgSearch: "Buscar",
+        tgNoChats: "Aún no tienes chats",
+        tgNoChatsDesc: "Comparte tu usuario para que te escriban, o toca el lápiz para escribirle a alguien.",
+        tgNewMessage: "Nuevo mensaje",
+        tgContacts: "Contactos",
+        tgMsgPlaceholder: "Mensaje",
+        tgAnonOn: "Anónimo",
+        tgAnonOff: "Con tu nombre",
+        tgAnonReply: "Estás respondiendo a un mensaje anónimo. Nadie sabe quién eres hasta que tú quieras.",
+        tgDeleteChat: "Eliminar chat",
+        tgConfirmDelChat: "¿Eliminar este chat solo para ti?",
+        tgMyUsername: "Tu usuario",
+        tgShareHint: "Tu usuario es lo único que ven los demás (nunca tu correo). Compártelo para que te escriban.",
+        tgCopy: "Copiar",
+        tgCopied: "Copiado",
+        tgYouPrefix: "Tú: ",
+        tgSelectChat: "Elige un chat para empezar a escribir",
+        tgFirstMessage: "Aún no hay mensajes. ¡Escribe el primero!",
+        tgToday: "Hoy",
+        tgYesterday: "Ayer",
+        tgPickRecipient: "Elige a quién enviarle este sticker",
+        tgGoogleLogin: "Continuar con Google",
+        tgLoginSub: "Mensajes rápidos, anónimos o con tu nombre.",
+        tabHome: "Inicio",
+        tabFriends: "Amigos",
+        tabNew: "Nuevo mensaje",
+        tabInbox: "Bandeja",
+        tabProfile: "Perfil",
+        railStreak: "Racha",
+        railGroups: "Grupos",
+        railMessages: "Mensajes",
+        railStickers: "Stickers",
+        railSettings: "Ajustes",
+        friendsStreaks: "Rachas",
+        friendsUsers: "Usuarios",
+        bestStreak: "Tu mejor racha (días seguidos)",
+        streakHow: "Una racha crece 1 día cuando tú y otra persona se escriben el mismo día, con su nombre visible (no anónimo). Si un día no se escriben los dos, la racha se pierde. El día cambia a la medianoche de México.",
+        noStreaks: "Aún no tienes rachas. Mándale un mensaje con tu nombre visible a alguien y pídele que te responda hoy.",
+        streakYou: "Tú",
+        streakThem: "Ellos",
+        streakAtRisk: "Escríbele hoy",
+        streakSend: "Escribir",
+        streakCounts: "Este mensaje cuenta para la racha.",
+        modeAnon: "Anónimo",
+        modeNamed: "Con mi nombre",
+        groupNew: "Nuevo grupo",
+        groupNamePlaceholder: "Nombre del grupo",
+        groupPickMembers: "Elige miembros",
+        groupCreate: "Crear grupo",
+        groupNameEmpty: "Escribe un nombre para el grupo.",
+        groupTooMany: "Máximo 20 personas por grupo.",
+        groupMembers: "miembros",
+        groupOwner: "Creador",
+        groupRemove: "Quitar",
+        groupAdd: "Agregar personas",
+        groupAddBtn: "Agregar",
+        groupDelete: "Eliminar grupo",
+        groupLeave: "Salir del grupo",
+        groupConfirmLeave: "¿Salir de este grupo?",
+        groupConfirmDelete: "¿Eliminar el grupo para todos?",
+        groupNoMsgs: "Aún no hay mensajes. ¡Escribe el primero!",
+        groupMsgPlaceholder: "Escribe al grupo...",
+        noGroups: "Aún no estás en ningún grupo. Crea uno.",
+        cancel: "Cancelar",
+        stickers: "Stickers",
+        stickersTitle: "Stickers",
+        stickersDesc: "Elige un sticker y envíalo en un mensaje. Guarda tus favoritos con la estrella.",
+        stickersHint: "Toca \"Usar\" para mandarlo en un mensaje.",
+        favorites: "Favoritos",
+        noFavorites: "Aún no tienes favoritos. Toca ☆ en un sticker para guardarlo.",
+        useSticker: "Usar",
+        stickerPicker: "Stickers",
+        stickerNoRecent: "Aquí aparecerán tus stickers recientes.",
+        stickerLabel: "Sticker",
+        removeSticker: "Quitar",
+        homeHello: "Hola",
+        homeDesc: "Así va tu actividad en la app.",
+        statReceived: "Recibidos",
+        statSent: "Enviados",
+        statUnread: "Sin leer",
+        statUsers: "Usuarios",
+        statStickers: "Stickers enviados",
+        goMessages: "Ir a mensajes",
+        goStickers: "Ver stickers",
+        homeRecent: "Actividad reciente",
+        homeNoActivity: "Todavía no hay mensajes.",
+        homeNewUsers: "Usuarios nuevos",
+        reply: "Responder",
+        hideReplies: "Ocultar",
+        replyPlaceholder: "Escribe una respuesta...",
+        replySend: "Enviar",
+        deleteMsg: "Borrar",
+        confirmDelMsg: "¿Borrar este mensaje solo para ti?",
+        reportMsg: "Reportar",
+        reportUser: "Reportar",
+        blockUser: "Bloquear",
+        unblockUser: "Desbloquear",
+        confirmBlock: "¿Bloquear a este usuario? Ya no podrá enviarte mensajes.",
+        confirmReport: "¿Enviar un reporte al administrador?",
+        reportSent: "Reporte enviado. Gracias.",
+        newBadge: "Nuevo",
+        msgNoAnon: "Este usuario no acepta mensajes anónimos. Desactiva el modo anónimo para escribirle.",
+        msgDenied: "No se pudo enviar: esta persona no acepta tus mensajes.",
+        acceptAnonTitle: "Recibir mensajes anónimos",
+        acceptAnonDesc: "Si lo apagas, solo te podrán escribir personas con su identidad visible.",
+        blockedTitle: "Usuarios bloqueados",
+        blockedDesc: "No pueden enviarte mensajes, ni anónimos.",
+        noBlocked: "No has bloqueado a nadie.",
+        announceTitle: "Anuncio para todos",
+        announcePlaceholder: "Escribe el anuncio que verán todos...",
+        announcePublish: "Publicar",
+        announceClear: "Quitar anuncio",
+        announceActive: "Activo",
+        announcementLabel: "Anuncio",
+        dismiss: "Cerrar",
+        reportsTitle: "Reportes",
+        noReports: "No hay reportes.",
+        reportBy: "Reporta",
+        reportReasonMsg: "mensaje",
+        reportReasonUser: "usuario",
+        reportSuspend: "Suspender usuario",
+        reportDismiss: "Descartar"
+      },
+      en: {
+        menu: "Menu",
+        dashboard: "Dashboard",
+        user: "User",
+        messages: "Messages",
+        fileManager: "File Manager",
+        setting: "Setting",
+        logout: "Log Out",
+        workspace: "Application Workspace",
+        connected: "Connected",
+        welcomeBack: "Welcome Back",
+        enterCredentials: "Enter your credentials to access your secure account",
+        emailAddress: "Email Address",
+        password: "Password",
+        rememberMe: "Remember me",
+        forgotPassword: "Forgot password?",
+        signIn: "Sign In",
+        orContinueWith: "OR CONTINUE WITH",
+        noAccount: "Don't have an account?",
+        signUp: "Sign Up",
+        // Messages
+        messageCenter: "Message Center",
+        anonActiveDesc: "Send messages without revealing your identity or email address.",
+        identActiveDesc: "Your messages will show your username as the sender.",
+        anonBadge: "100% Anonymous",
+        publicBadge: "Identity Visible",
+        sendMessage: "Send Message",
+        sendAnon: "Send Anonymously",
+        privacyNoticeAnon: "Your email & identity remain hidden. The recipient only sees the message content.",
+        privacyNoticeIdent: "Your message will show your username as the sender. Your email is not shown.",
+        recipientLabel: "Recipient User / ID",
+        recipientPlaceholder: "e.g. @username",
+        recipientHint: "Enter the @username (or name) of someone who is registered.",
+        messageLabel: "Message",
+        messagePlaceholder: "Write your message here...",
+        sentAnonStatus: "Sent Anonymously",
+        sentIdentStatus: "Sent Identified",
+        messageHistory: "Message History",
+        noMessages: "You have no messages yet. Send one to another registered user.",
+        fromUser: "From:",
+        toUser: "To:",
+        // Settings
+        settingsTitle: "System Settings",
+        settingsDesc: "Customize application language and privacy configurations",
+        languageSetting: "Application Language",
+        languageDesc: "Select your preferred interface language",
+        anonSetting: "Anonymous Messages",
+        anonSettingDesc: "Optionally hide your identity when delivering user messages",
+        enabled: "Enabled",
+        disabled: "Disabled",
+        saveChanges: "Save Settings",
+        settingsSaved: "Settings updated successfully!",
+        // Overview Section
+        liveOverview: "Live Overview",
+        totalUsage: "Total Usage",
+        activeItems: "Active Items",
+        systemStatus: "System Status",
+        optimal: "Optimal",
+        operational: "All services operational",
+        recentActivity: "Recent Activity in",
+        completed: "Completed",
+        // Users
+        registeredUsers: "Registered Users",
+        usersDesc: "People registered on the site (Google sign-in)",
+        searchUsers: "Search by name or username...",
+        usersCount: "users",
+        colUser: "User",
+        colRole: "Role",
+        colStatus: "Status",
+        colJoined: "Joined",
+        roleAdmin: "Admin",
+        roleMember: "Member",
+        statusOnline: "Online",
+        statusOffline: "Offline",
+        youBadge: "You",
+        noUsersFound: "No users found.",
+        googleError: "Couldn't sign in with Google. Please try again.",
+        // Profile
+        profileTitle: "Profile",
+        profileDesc: "Change your photo, display name and username",
+        changePhoto: "Change photo",
+        removePhoto: "Remove custom photo",
+        displayNameLabel: "Display name",
+        displayNamePlaceholder: "Your name",
+        usernameLabel: "Username",
+        usernameHint: "3 to 20 characters: lowercase letters, numbers, dot and underscore.",
+        emailReadonly: "Email (can't be changed)",
+        saveProfile: "Save Profile",
+        profileSaved: "Profile updated!",
+        errNameEmpty: "Enter a display name.",
+        errUsername: "Username must be 3 to 20 characters (lowercase letters, numbers, . and _).",
+        photoInvalid: "That file isn't a valid image.",
+        photoTooBig: "The image is too large (15 MB max).",
+        saveFailed: "Couldn't save the profile. Try a smaller photo.",
+        comingSoon: "Soon",
+        emailLoginSoon: "Email/password and Apple sign-in will be available soon. For now, sign in with Google.",
+        // Admin
+        adminPanel: "Admin Panel",
+        adminLockedDesc: "Protected area. Enter the administrator password to continue.",
+        adminUnlockedDesc: "Manage user ranks, verification, name colors and accounts.",
+        adminPasswordPlaceholder: "Administrator password",
+        adminEnter: "Enter",
+        adminWrongPassword: "Wrong password.",
+        adminLock: "Lock panel",
+        adminModeBadge: "Admin mode",
+        adminStatUsers: "Users",
+        adminStatVerified: "Verified",
+        adminStatAdmins: "Admins",
+        adminStatSuspended: "Suspended",
+        adminSearch: "Search user...",
+        adminRank: "Rank",
+        adminVerified: "Verified",
+        adminSuspend: "Suspend account",
+        adminNameColor: "Name color",
+        adminColorReset: "Remove color",
+        adminCustomColor: "Other color",
+        adminRemove: "Remove from list",
+        adminConfirmRemove: "Remove this user from the list? They can reappear if they sign in with Google.",
+        adminResetAll: "Reset everything",
+        adminConfirmReset: "Remove all ranks, verifications, colors and suspensions?",
+        adminNoUsers: "No users to show.",
+        adminLocalNote: "Changes are saved in Firebase for all users.",
+        adminCantSelf: "You can't suspend or remove your own account.",
+        rankMember: "Member",
+        rankVip: "VIP",
+        rankModerator: "Moderator",
+        rankAdmin: "Admin",
+        verified: "Verified",
+        suspendedBadge: "Suspended",
+        accountSuspended: "This account is suspended.",
+        msgUserNotFound: "That user doesn't exist. The message was not sent.",
+        msgUserAmbiguous: "Several users have that name. Use their @username.",
+        msgSendFailed: "Couldn't send the message. Please try again.",
+        msgSent: "Message sent.",
+        receivedStatus: "Received",
+        anonymousSender: "Anonymous",
+        unknownUser: "Removed user",
+        errUsernameTaken: "That username is already taken.",
+        adminNotOwner: "This account is not the site owner. Sign in with the admin Google account.",
+        fbLoadError: "Firebase could not be loaded. Check your connection and reload.",
+        fbDomainError: "Unauthorized domain: add zxr7y.github.io in Firebase → Authentication → Settings → Authorized domains.",
+        fbDbError: "Could not reach the database. Make sure the Firestore rules are published.",
+        loadingApp: "Loading...",
+        tgChats: "Chats",
+        tgSearch: "Search",
+        tgNoChats: "No chats yet",
+        tgNoChatsDesc: "Share your username so people can message you, or tap the pencil to write to someone.",
+        tgNewMessage: "New message",
+        tgContacts: "Contacts",
+        tgMsgPlaceholder: "Message",
+        tgAnonOn: "Anonymous",
+        tgAnonOff: "With your name",
+        tgAnonReply: "You are replying to an anonymous message. Nobody knows who you are unless you choose so.",
+        tgDeleteChat: "Delete chat",
+        tgConfirmDelChat: "Delete this chat just for you?",
+        tgMyUsername: "Your username",
+        tgShareHint: "Your username is the only thing others see (never your email). Share it so they can message you.",
+        tgCopy: "Copy",
+        tgCopied: "Copied",
+        tgYouPrefix: "You: ",
+        tgSelectChat: "Select a chat to start messaging",
+        tgFirstMessage: "No messages yet. Write the first one!",
+        tgToday: "Today",
+        tgYesterday: "Yesterday",
+        tgPickRecipient: "Choose who to send this sticker to",
+        tgGoogleLogin: "Continue with Google",
+        tgLoginSub: "Fast messages, anonymous or with your name.",
+        tabHome: "Home",
+        tabFriends: "Friends",
+        tabNew: "New message",
+        tabInbox: "Inbox",
+        tabProfile: "Profile",
+        railStreak: "Streak",
+        railGroups: "Groups",
+        railMessages: "Messages",
+        railStickers: "Stickers",
+        railSettings: "Settings",
+        friendsStreaks: "Streaks",
+        friendsUsers: "Users",
+        bestStreak: "Your best streak (days in a row)",
+        streakHow: "A streak grows 1 day when you and another person both write on the same day, with your names visible (not anonymous). If a day passes without both writing, the streak is lost. The day changes at midnight Mexico time.",
+        noStreaks: "No streaks yet. Send someone a message with your name visible and ask them to write back today.",
+        streakYou: "You",
+        streakThem: "Them",
+        streakAtRisk: "Write today",
+        streakSend: "Write",
+        streakCounts: "This message counts toward your streak.",
+        modeAnon: "Anonymous",
+        modeNamed: "With my name",
+        groupNew: "New group",
+        groupNamePlaceholder: "Group name",
+        groupPickMembers: "Pick members",
+        groupCreate: "Create group",
+        groupNameEmpty: "Enter a group name.",
+        groupTooMany: "Maximum 20 people per group.",
+        groupMembers: "members",
+        groupOwner: "Owner",
+        groupRemove: "Remove",
+        groupAdd: "Add people",
+        groupAddBtn: "Add",
+        groupDelete: "Delete group",
+        groupLeave: "Leave group",
+        groupConfirmLeave: "Leave this group?",
+        groupConfirmDelete: "Delete the group for everyone?",
+        groupNoMsgs: "No messages yet. Write the first one!",
+        groupMsgPlaceholder: "Message the group...",
+        noGroups: "You are not in any group yet. Create one.",
+        cancel: "Cancel",
+        stickers: "Stickers",
+        stickersTitle: "Stickers",
+        stickersDesc: "Pick a sticker and send it in a message. Save your favorites with the star.",
+        stickersHint: "Tap \"Use\" to send it in a message.",
+        favorites: "Favorites",
+        noFavorites: "No favorites yet. Tap ☆ on a sticker to save it.",
+        useSticker: "Use",
+        stickerPicker: "Stickers",
+        stickerNoRecent: "Your recent stickers will show up here.",
+        stickerLabel: "Sticker",
+        removeSticker: "Remove",
+        homeHello: "Hello",
+        homeDesc: "Here is your activity in the app.",
+        statReceived: "Received",
+        statSent: "Sent",
+        statUnread: "Unread",
+        statUsers: "Users",
+        statStickers: "Stickers sent",
+        goMessages: "Go to messages",
+        goStickers: "Browse stickers",
+        homeRecent: "Recent activity",
+        homeNoActivity: "No messages yet.",
+        homeNewUsers: "Newest users",
+        reply: "Reply",
+        hideReplies: "Hide",
+        replyPlaceholder: "Write a reply...",
+        replySend: "Send",
+        deleteMsg: "Delete",
+        confirmDelMsg: "Delete this message just for you?",
+        reportMsg: "Report",
+        reportUser: "Report",
+        blockUser: "Block",
+        unblockUser: "Unblock",
+        confirmBlock: "Block this user? They will no longer be able to message you.",
+        confirmReport: "Send a report to the admin?",
+        reportSent: "Report sent. Thank you.",
+        newBadge: "New",
+        msgNoAnon: "This user does not accept anonymous messages. Turn anonymous mode off to write to them.",
+        msgDenied: "Could not send: this person does not accept your messages.",
+        acceptAnonTitle: "Receive anonymous messages",
+        acceptAnonDesc: "If you turn it off, only people with a visible identity can write to you.",
+        blockedTitle: "Blocked users",
+        blockedDesc: "They cannot message you, not even anonymously.",
+        noBlocked: "You have not blocked anyone.",
+        announceTitle: "Announcement for everyone",
+        announcePlaceholder: "Write the announcement everyone will see...",
+        announcePublish: "Publish",
+        announceClear: "Remove announcement",
+        announceActive: "Active",
+        announcementLabel: "Announcement",
+        dismiss: "Dismiss",
+        reportsTitle: "Reports",
+        noReports: "No reports.",
+        reportBy: "Reported by",
+        reportReasonMsg: "message",
+        reportReasonUser: "user",
+        reportSuspend: "Suspend user",
+        reportDismiss: "Dismiss"
+      }
+    };
+
+
+    // Íconos SVG propios (antes se usaba lucide, que reemplazaba nodos de React y podía romper la app al cambiar de pantalla)
+    const ICONS = {
+      'menu': <path d="M4 6h16M4 12h16M4 18h16" />,
+      'search': <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+      'pencil': <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></>,
+      'arrow-left': <path d="M19 12H5M11 6l-6 6 6 6" />,
+      'arrow-right': <path d="M5 12h14M13 6l6 6-6 6" />,
+      'more-vertical': <><circle cx="12" cy="5" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="12" cy="19" r="1.3" /></>,
+      'send': <><path d="M22 2 11 13" /><path d="M22 2 15 22l-4-9-9-4z" /></>,
+      'smile': <><circle cx="12" cy="12" r="9" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><path d="M9 9.5h.01M15 9.5h.01" /></>,
+      'check': <path d="m5 12.5 4.5 4.5L19 7.5" />,
+      'check-circle': <><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></>,
+      'x': <path d="M6 6l12 12M18 6 6 18" />,
+      'plus': <path d="M12 5v14M5 12h14" />,
+      'users': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6" /><circle cx="17" cy="9" r="2.5" /><path d="M17 14c2.8 0 4.5 1.8 4.5 4.5" /></>,
+      'user': <><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" /></>,
+      'user-check': <><circle cx="9" cy="8" r="4" /><path d="M2 21c0-4 3-6 7-6s7 2 7 6" /><path d="m16 11 2 2 4-4" /></>,
+      'settings': <><circle cx="12" cy="12" r="3.2" /><path d="M19.4 13a7.7 7.7 0 0 0 0-2l2-1.5-2-3.4-2.3.9a7.5 7.5 0 0 0-1.7-1L15 3h-4l-.4 2.5a7.5 7.5 0 0 0-1.7 1l-2.3-.9-2 3.4 2 1.5a7.7 7.7 0 0 0 0 2l-2 1.5 2 3.4 2.3-.9a7.5 7.5 0 0 0 1.7 1L11 21h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.3.9 2-3.4z" /></>,
+      'flame': <path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z" />,
+      'log-out': <><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4" /><path d="m16 8 4 4-4 4M20 12H9" /></>,
+      'ban': <><circle cx="12" cy="12" r="9" /><path d="m5.6 5.6 12.8 12.8" /></>,
+      'flag': <path d="M5 21V4M5 4h11l-2 4 2 4H5" />,
+      'trash': <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />,
+      'copy': <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></>,
+      'lock': <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
+      'mail': <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
+      'info': <><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>,
+      'activity': <path d="M3 12h4l3-8 4 16 3-8h4" />,
+      'layers': <><path d="m12 3 9 5-9 5-9-5z" /><path d="m3 13 9 5 9-5" /></>,
+      'megaphone': <><path d="M3 10v4l12 5V5z" /><path d="m7 14.5 1 5h3" /></>,
+      'message-square': <path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-5.4A8 8 0 1 1 21 12z" />,
+      'camera': <><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></>,
+      'save': <><path d="M5 3h11l4 4v14H5z" /><path d="M8 3v6h8V3M8 21v-7h8v7" /></>,
+      'globe': <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>,
+      'shield-check': <><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /><path d="m9 12 2 2 4-4" /></>,
+      'ghost': <><path d="M5 21V10a7 7 0 0 1 14 0v11l-3-2-2 2-2-2-2 2-2-2z" /><path d="M9.5 10h.01M14.5 10h.01" /></>,
+      'inbox': <><path d="M3 13h5l1 3h6l1-3h5" /><path d="M5 5h14l2 8v6H3v-6z" /></>,
+      'bell': <><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 21h4" /></>
+    };
+    const Icon = ({ name, className = "w-5 h-5", ...props }) => (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" {...props}>
+        {ICONS[name] || null}
+      </svg>
+    );
+
+    function LoginScreen({ onGoogleLogin, loginError, lang }) {
+      const t = translations[lang];
+      const [busy, setBusy] = useState(false);
+      const [googleError, setGoogleError] = useState('');
+
+      // Real Google sign-in through Firebase Auth
+      const handleGoogleLogin = async () => {
+        setGoogleError('');
+        if (!fbReady) { setGoogleError(t.fbLoadError); return; }
+        setBusy(true);
+        try {
+          await onGoogleLogin();
+        } catch (err) {
+          console.error('google login', err);
+          const code = (err && err.code) || '';
+          setGoogleError(code === 'auth/unauthorized-domain' ? t.fbDomainError : t.googleError + (code ? ' (' + code + ')' : ''));
+        }
+        setBusy(false);
+      };
+
+      return (
+        <div className="tg min-h-screen flex items-center justify-center p-6 bg-[#0e1621]">
+          <div className="w-full max-w-sm text-center animate-fade-in">
+            <div className="mx-auto w-28 h-28 rounded-full bg-gradient-to-b from-[#4fb3ee] to-[#2a7fc4] flex items-center justify-center shadow-xl shadow-black/40">
+              <Icon name="send" className="w-14 h-14 text-white -ml-1 mt-1" strokeWidth="1.8" />
+            </div>
+            <h1 className="mt-8 text-3xl font-bold tracking-tight text-white">{t.welcomeBack}</h1>
+            <p className="mt-2 text-sm text-[#8596a8] leading-relaxed">{t.tgLoginSub}</p>
+
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={busy}
+              className="mt-10 w-full flex items-center justify-center gap-3 py-3.5 px-4 rounded-xl bg-[#5288c1] hover:bg-[#6397d2] disabled:opacity-60 text-white font-semibold text-sm uppercase tracking-wide transition active:scale-[0.99]"
+            >
+              <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center flex-shrink-0">
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.900C6.2 7.3 8.9 5 12 5z"/>
+                  <path fill="#4285F4" d="M23.5 12.300c0-.8-.1-1.6-.2-2.300H12v4.500h6.500c-.3 1.5-1.1 2.8-2.4 3.700l3.7 2.900c2.2-2 3.7-5 3.7-8.800z"/>
+                  <path fill="#FBBC05" d="M5.3 14.700c-.2-.8-.4-1.7-.4-2.700s.2-1.9.4-2.700L1.6 6.400C.6 8.4 0 10.6 0 13s.6 4.6 1.6 6.600l3.7-2.900z"/>
+                  <path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.900c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.3-6.7-5.300L1.6 15.600C3.5 19.4 7.4 23 12 23z"/>
+                </svg>
+              </span>
+              <span>{t.tgGoogleLogin}</span>
+            </button>
+
+            {(googleError || loginError) && (
+              <p className="mt-5 text-center text-xs text-rose-400">{googleError || loginError}</p>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ---------- Stickers ----------
+    const STICKER_PACKS = [
+      { id: 'react',   icon: '😎', es: 'Reacciones', en: 'Reactions', items: ['😂','🥹','😭','😎','🤯','🥳','😴','🙄','🤔','😡','🫡','🤝','👍','👎','👏','🙏','💯','🔥'] },
+      { id: 'love',    icon: '😍', es: 'Amor',       en: 'Love',      items: ['❤️','💖','💕','😍','🥰','😘','💘','💌','🌹','💋','🫶','✨'] },
+      { id: 'animals', icon: '🐱', es: 'Animales',   en: 'Animals',   items: ['🐶','🐱','🦊','🐼','🐸','🦄','🐧','🐵','🐢','🦋','🐙','🦖'] },
+      { id: 'food',    icon: '🍕', es: 'Comida',     en: 'Food',      items: ['🍕','🍔','🌮','🍟','🍩','🍦','🍿','🧋','☕','🍺','🍓','🍉'] },
+      { id: 'party',   icon: '🎉', es: 'Fiesta',     en: 'Party',     items: ['🎉','🎂','🎁','🎈','🏆','👑','💎','🚀','🌈','⚡','🎮','🎵'] }
+    ];
+    const ALL_STICKERS = STICKER_PACKS.reduce((a, p) => a.concat(p.items), []);
+    const isSticker = (s) => typeof s === 'string' && ALL_STICKERS.indexOf(s) !== -1;
+
+    const readJSON = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+    const writeJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+    const RECENT_KEY = 'dashRecentStickers';
+    const FAV_KEY = 'dashFavStickers';
+    const pushRecentSticker = (s) => {
+      const list = readJSON(RECENT_KEY, []).filter((x) => x !== s);
+      list.unshift(s);
+      writeJSON(RECENT_KEY, list.slice(0, 12));
+    };
+    const newTok = () => {
+      const a = new Uint8Array(12);
+      (window.crypto || window.msCrypto).getRandomValues(a);
+      return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+    };
+
+    // One big sticker (white cut-out outline + a little pop animation)
+    const StickerBubble = ({ s, size = 'text-6xl' }) => (
+      <span className={`sticker-pop sticker-glyph inline-block leading-none select-none ${size}`} role="img" aria-label="sticker">{s}</span>
+    );
+
+    const StickerPicker = ({ lang, onPick }) => {
+      const [tab, setTab] = useState('recent');
+      const recent = readJSON(RECENT_KEY, []).filter(isSticker);
+      const favs = readJSON(FAV_KEY, []).filter(isSticker);
+      const pack = STICKER_PACKS.find((p) => p.id === tab);
+      const items = tab === 'recent' ? recent : tab === 'fav' ? favs : (pack ? pack.items : []);
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3 space-y-3">
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            <button type="button" onClick={() => setTab('recent')}
+              className={`px-2.5 py-1.5 rounded-lg text-sm flex-shrink-0 ${tab === 'recent' ? 'bg-amber-400 text-black' : 'bg-zinc-900 text-zinc-400'}`}>🕒</button>
+            <button type="button" onClick={() => setTab('fav')}
+              className={`px-2.5 py-1.5 rounded-lg text-sm flex-shrink-0 ${tab === 'fav' ? 'bg-amber-400 text-black' : 'bg-zinc-900 text-zinc-400'}`}>⭐</button>
+            {STICKER_PACKS.map((p) => (
+              <button key={p.id} type="button" onClick={() => setTab(p.id)} title={p[lang] || p.es}
+                className={`px-2.5 py-1.5 rounded-lg text-sm flex-shrink-0 ${tab === p.id ? 'bg-amber-400 text-black' : 'bg-zinc-900 text-zinc-300'}`}>{p.icon}</button>
+            ))}
+          </div>
+          {items.length === 0 ? (
+            <p className="text-xs text-zinc-500 text-center py-4">{translations[lang].stickerNoRecent}</p>
+          ) : (
+            <div className="grid grid-cols-6 gap-1.5 max-h-44 overflow-y-auto">
+              {items.map((s) => (
+                <button key={s} type="button" onClick={() => onPick(s)}
+                  className="aspect-square rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-90 transition flex items-center justify-center text-3xl">{s}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    function StickersView({ lang, onUseSticker }) {
+      const t = translations[lang];
+      const [favs, setFavs] = useState(() => readJSON(FAV_KEY, []).filter(isSticker));
+      const [tab, setTab] = useState('fav');
+      const toggleFav = (s) => {
+        const next = favs.indexOf(s) !== -1 ? favs.filter((x) => x !== s) : [...favs, s];
+        setFavs(next);
+        writeJSON(FAV_KEY, next);
+      };
+      const pack = STICKER_PACKS.find((p) => p.id === tab);
+      const items = tab === 'fav' ? favs : (pack ? pack.items : []);
+      return (
+        <div className="space-y-6">
+          <p className="text-xs text-zinc-400">{t.stickersDesc}</p>
+          <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 space-y-4">
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              <button type="button" onClick={() => setTab('fav')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex-shrink-0 ${tab === 'fav' ? 'bg-amber-400 text-black' : 'bg-zinc-950 border border-zinc-800 text-zinc-300'}`}>⭐ {t.favorites}</button>
+              {STICKER_PACKS.map((p) => (
+                <button key={p.id} type="button" onClick={() => setTab(p.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex-shrink-0 ${tab === p.id ? 'bg-amber-400 text-black' : 'bg-zinc-950 border border-zinc-800 text-zinc-300'}`}>{p.icon} {p[lang] || p.es}</button>
+              ))}
+            </div>
+            <p className="text-[11px] text-zinc-500">{t.stickersHint}</p>
+            {items.length === 0 ? (
+              <div className="text-center py-10 text-zinc-500 text-sm">{t.noFavorites}</div>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                {items.map((s) => (
+                  <div key={s} className="rounded-2xl bg-zinc-950/60 border border-zinc-800/60 p-3 flex flex-col items-center gap-2">
+                    <StickerBubble s={s} size="text-5xl" />
+                    <div className="flex items-center gap-1.5 w-full">
+                      <button type="button" onClick={() => onUseSticker(s)}
+                        className="flex-1 py-1.5 rounded-lg bg-amber-400 text-black text-[11px] font-semibold">{t.useSticker}</button>
+                      <button type="button" onClick={() => toggleFav(s)} aria-label="fav"
+                        className="px-2 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-sm">{favs.indexOf(s) !== -1 ? '⭐' : '☆'}</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ---------- Messaging (Firestore) ----------
+    const REPLY_SEEN_KEY = 'dashReplySeen';
+    const tsMillis = (v) => (v && v.toMillis ? v.toMillis() : Date.now());
+
+    function useMessaging(uid) {
+      const [inbox, setInbox] = useState([]);
+      const [outbox, setOutbox] = useState([]);
+      const [threads, setThreads] = useState({});
+      const seenKey = REPLY_SEEN_KEY + ':' + uid;
+      const [seen, setSeen] = useState(() => readJSON(seenKey, {}));
+      const subs = React.useRef({});
+
+      useEffect(() => {
+        const mapDocs = (snap, sent) => snap.docs.map((d) => {
+          const x = d.data({ serverTimestamps: 'estimate' });
+          const base = { id: (sent ? 'o' : 'i') + d.id, rawId: d.id, kind: sent ? 'out' : 'in', tok: x.tok || '', text: x.text || '', sticker: x.sticker || '', ts: tsMillis(x.ts), isAnon: !!x.isAnon };
+          return sent
+            ? { ...base, fromEmail: uid, toEmail: x.toUid, toName: x.toName, toUsername: x.toUsername, read: true }
+            : { ...base, fromEmail: x.fromUid || null, toEmail: uid, fromName: x.fromName, fromUsername: x.fromUsername, read: x.read !== false };
+        });
+        const q = (col) => db.collection(col).doc(uid).collection('messages').orderBy('ts', 'desc').limit(100);
+        const u1 = q('inboxes').onSnapshot((s) => setInbox(mapDocs(s, false)), (e) => console.error('inbox', e));
+        const u2 = q('outboxes').onSnapshot((s) => setOutbox(mapDocs(s, true)), (e) => console.error('outbox', e));
+        return () => { u1(); u2(); };
+      }, [uid]);
+
+      // Replies live in threads/{tok}/messages; we listen to the 25 most recent conversations
+      const all = [...inbox, ...outbox].sort((a, b) => b.ts - a.ts);
+      const tokList = [];
+      all.forEach((m) => { if (m.tok && tokList.indexOf(m.tok) === -1 && tokList.length < 25) tokList.push(m.tok); });
+      const tokKey = tokList.join(',');
+      useEffect(() => {
+        const want = {};
+        tokList.forEach((k) => { want[k] = true; });
+        Object.keys(subs.current).forEach((k) => {
+          if (!want[k]) {
+            subs.current[k]();
+            delete subs.current[k];
+            setThreads((p) => { const n = { ...p }; delete n[k]; return n; });
+          }
+        });
+        tokList.forEach((tok) => {
+          if (subs.current[tok]) return;
+          subs.current[tok] = db.collection('threads').doc(tok).collection('messages').orderBy('ts', 'asc').limit(50).onSnapshot((s) => {
+            const arr = s.docs.map((d) => {
+              const x = d.data({ serverTimestamps: 'estimate' });
+              return { id: d.id, text: x.text || '', sticker: x.sticker || '', by: x.by, ts: tsMillis(x.ts) };
+            });
+            setThreads((p) => ({ ...p, [tok]: arr }));
+          }, (e) => console.error('thread', e));
+        });
+      }, [tokKey]);
+      useEffect(() => () => {
+        Object.keys(subs.current).forEach((k) => subs.current[k]());
+        subs.current = {};
+      }, []);
+
+      const roleOf = (m) => (m.kind === 'in' ? 'r' : 's');
+      const unreadReplies = (m) => {
+        const arr = threads[m.tok] || [];
+        const lastSeen = seen[m.tok] || 0;
+        return arr.filter((r) => r.by !== roleOf(m) && r.ts > lastSeen).length;
+      };
+      const unreadIn = inbox.filter((m) => !m.read).length;
+      const unreadRepliesTotal = all.reduce((n, m) => (m.tok && tokList.indexOf(m.tok) !== -1 ? n + (unreadReplies(m) > 0 ? 1 : 0) : n), 0);
+
+      const markRepliesSeen = (toks) => {
+        let next = seen;
+        toks.forEach((tok) => {
+          const arr = threads[tok] || [];
+          if (!arr.length) return;
+          const top = arr[arr.length - 1].ts;
+          if ((next[tok] || 0) >= top) return;
+          next = { ...next, [tok]: top };
+        });
+        if (next === seen) return;
+        setSeen(next);
+        writeJSON(seenKey, next);
+      };
+      // Opening a chat: mark what you received there as read
+      const markChatRead = async (list) => {
+        markRepliesSeen(list.filter((m) => m.tok).map((m) => m.tok));
+        const pending = list.filter((m) => m.kind === 'in' && !m.read).slice(0, 400);
+        if (!pending.length) return;
+        try {
+          const batch = db.batch();
+          pending.forEach((m) => batch.update(db.collection('inboxes').doc(uid).collection('messages').doc(m.rawId), { read: true }));
+          await batch.commit();
+        } catch (e) { console.error('markRead', e); }
+      };
+      const deleteMessage = async (m) => {
+        try { await db.collection(m.kind === 'in' ? 'inboxes' : 'outboxes').doc(uid).collection('messages').doc(m.rawId).delete(); }
+        catch (e) { console.error('delete', e); window.alert('Error (' + (e.code || '?') + ')'); }
+      };
+      const deleteMessages = async (list) => {
+        try {
+          const batch = db.batch();
+          list.slice(0, 400).forEach((m) => batch.delete(db.collection(m.kind === 'in' ? 'inboxes' : 'outboxes').doc(uid).collection('messages').doc(m.rawId)));
+          await batch.commit();
+        } catch (e) { console.error('delete chat', e); window.alert('Error (' + (e.code || '?') + ')'); }
+      };
+      const sendReply = async (m, text, sticker) => {
+        const doc = { ts: serverTs(), by: roleOf(m) };
+        if (text) doc.text = text;
+        if (sticker) doc.sticker = sticker;
+        await db.collection('threads').doc(m.tok).collection('messages').add(doc);
+      };
+
+      return { inbox, outbox, all, threads, seen, unreadIn, unreadRepliesTotal, unreadTotal: unreadIn + unreadRepliesTotal, unreadReplies, roleOf, markChatRead, deleteMessage, deleteMessages, sendReply };
+    }
+
+    // ---------- Telegram-style UI ----------
+    const TG = { bg: '#0e1621', panel: '#17212b', out: '#2b5278', inc: '#182533', accent: '#6ab3f3', btn: '#5288c1', muted: '#7f91a4' };
+
+    const AVATAR_COLORS = [['#ff885e', '#ff516a'], ['#ffcd6a', '#ffa85c'], ['#82b1ff', '#665fff'], ['#a0de7e', '#54cb68'], ['#53edd6', '#28c9b7'], ['#72d5fd', '#2a9ef1'], ['#e0a2f3', '#d669ed']];
+    const hashStr = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
+    const initialOf = (n) => (Array.from((n || '?').trim())[0] || '?').toUpperCase();
+
+    const Avatar = ({ name, picture, size = 48, anon }) => {
+      const [failed, setFailed] = useState(false);
+      const style = { width: size, height: size, minWidth: size };
+      if (picture && !anon && !failed) {
+        return <img src={picture} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} style={style} className="rounded-full object-cover flex-shrink-0" />;
+      }
+      const c = AVATAR_COLORS[hashStr(name || '?') % AVATAR_COLORS.length];
+      return (
+        <div style={{ ...style, fontSize: size * 0.42, background: anon ? '#3b4a5a' : `linear-gradient(135deg, ${c[0]}, ${c[1]})` }}
+          className="rounded-full flex items-center justify-center text-white font-semibold flex-shrink-0 select-none">
+          {anon ? <Icon name="ghost" className="w-1/2 h-1/2" /> : initialOf(name)}
+        </div>
+      );
+    };
+
+    const locOf = (lang) => (lang === 'es' ? 'es-MX' : 'en-US');
+    const clockTime = (ts, lang) => new Date(ts).toLocaleTimeString(locOf(lang), { hour: '2-digit', minute: '2-digit' });
+    const listTime = (ts, lang) => {
+      const d = new Date(ts), now = new Date();
+      if (d.toDateString() === now.toDateString()) return clockTime(ts, lang);
+      if (now - d < 6 * 864e5) return d.toLocaleDateString(locOf(lang), { weekday: 'short' });
+      return d.toLocaleDateString(locOf(lang), { day: '2-digit', month: '2-digit', year: '2-digit' });
+    };
+    const dayLabel = (ts, lang, t) => {
+      const d = new Date(ts), now = new Date();
+      if (d.toDateString() === now.toDateString()) return t.tgToday;
+      if (new Date(now - 864e5).toDateString() === d.toDateString()) return t.tgYesterday;
+      return d.toLocaleDateString(locOf(lang), { day: 'numeric', month: 'long', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+    };
+
+    // A conversation = everything exchanged with one person (or one anonymous sender)
+    const buildTimeline = (c, messaging) => {
+      const items = [];
+      const seenIds = {};
+      c.msgs.forEach((m) => {
+        items.push({ id: m.id, ts: m.ts, mine: m.kind === 'out', text: m.text, sticker: m.sticker, msg: m, anon: m.kind === 'out' && m.isAnon });
+        if (!m.tok) return;
+        (messaging.threads[m.tok] || []).forEach((r) => {
+          const id = m.tok + ':' + r.id;
+          if (seenIds[id]) return;
+          seenIds[id] = true;
+          items.push({ id, ts: r.ts, mine: r.by === messaging.roleOf(m), text: r.text, sticker: r.sticker, reply: true, msg: m });
+        });
+      });
+      return items.sort((a, b) => a.ts - b.ts);
+    };
+
+    const buildConvs = (messaging) => {
+      const map = {};
+      const list = [];
+      messaging.all.forEach((m) => {
+        let key, uid = null;
+        if (m.kind === 'out') { key = 'u:' + m.toEmail; uid = m.toEmail; }
+        else if (m.isAnon || !m.fromEmail) { key = 'a:' + (m.tok || m.id); }
+        else { key = 'u:' + m.fromEmail; uid = m.fromEmail; }
+        let c = map[key];
+        if (!c) { c = map[key] = { key, uid, msgs: [], snapName: '', snapUser: '' }; list.push(c); }
+        c.msgs.push(m);
+        if (uid && !c.snapName) {
+          c.snapName = (m.kind === 'out' ? m.toName : m.fromName) || '';
+          c.snapUser = (m.kind === 'out' ? m.toUsername : m.fromUsername) || '';
+        }
+      });
+      list.forEach((c) => {
+        c.items = buildTimeline(c, messaging);
+        c.last = c.items[c.items.length - 1];
+        c.ts = c.last ? c.last.ts : 0;
+        c.unread = c.msgs.reduce((n, m) => n + (m.kind === 'in' && !m.read ? 1 : 0) + (m.tok ? messaging.unreadReplies(m) : 0), 0);
+      });
+      return list.sort((a, b) => b.ts - a.ts);
+    };
+
+    const IconBtn = ({ onClick, label, children, className = '' }) => (
+      <button type="button" onClick={onClick} aria-label={label} title={label}
+        className={`w-10 h-10 rounded-full flex items-center justify-center text-[#8da2b5] hover:bg-white/10 active:bg-white/15 transition flex-shrink-0 ${className}`}>
+        {children}
+      </button>
+    );
+
+    function KebabMenu({ items, label }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <div className="relative flex-shrink-0">
+          <IconBtn onClick={() => setOpen(!open)} label={label}><Icon name="more-vertical" className="w-6 h-6" /></IconBtn>
+          {open && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setOpen(false)}></div>
+              <div className="absolute right-0 top-11 z-40 min-w-[210px] py-1.5 rounded-xl bg-[#1f2c3a] border border-white/5 shadow-2xl shadow-black/50 animate-fade-in">
+                {items.filter(Boolean).map((it) => (
+                  <button key={it.label} type="button" onClick={() => { setOpen(false); it.onClick(); }}
+                    className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm text-left hover:bg-white/5 ${it.danger ? 'text-rose-400' : 'text-slate-100'}`}>
+                    <Icon name={it.icon} className="w-[18px] h-[18px] opacity-80" />
+                    <span>{it.label}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      );
+    }
+
+    const ChatHeader = ({ onBack, avatar, title, subtitle, onTitleClick, children }) => (
+      <div className="h-14 flex items-center gap-1.5 px-2 bg-[#17212b] border-b border-black/30 flex-shrink-0 relative z-20">
+        <IconBtn onClick={onBack} label="back" className="md:hidden"><Icon name="arrow-left" className="w-6 h-6" /></IconBtn>
+        <div className={`flex items-center gap-3 min-w-0 flex-1 pl-1 ${onTitleClick ? 'cursor-pointer' : ''}`} onClick={onTitleClick}>
+          {avatar}
+          <div className="min-w-0">
+            <p className="font-semibold text-[15px] leading-tight truncate">{title}</p>
+            {subtitle && <p className="text-xs text-[#7f91a4] leading-tight truncate mt-0.5">{subtitle}</p>}
+          </div>
+        </div>
+        {children}
+      </div>
+    );
+
+    // One message bubble (stickers go without a bubble, like Telegram)
+    function Bubble({ mine, text, sticker, ts, lang, selected, onClick, author, authorColor, ghost, actions }) {
+      const time = (
+        <span className="inline-flex items-center gap-1 text-[11px] leading-none text-[#7da8d3] select-none">
+          {ghost && <Icon name="ghost" className="w-3 h-3" />}
+          {clockTime(ts, lang)}
+        </span>
+      );
+      return (
+        <div className={`flex bubble-in ${mine ? 'justify-end' : 'justify-start'}`}>
+          <div className={`max-w-[82%] md:max-w-[65%] flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+            {sticker && !text ? (
+              <div onClick={onClick} className="cursor-pointer px-1">
+                {author && <p className="text-xs font-semibold mb-0.5" style={{ color: authorColor || TG.accent }}>{author}</p>}
+                <StickerBubble s={sticker} size="text-7xl" />
+                <div className={`mt-1 ${mine ? 'text-right' : ''}`}><span className="inline-block px-2 py-0.5 rounded-full bg-black/30">{time}</span></div>
+              </div>
+            ) : (
+              <div onClick={onClick}
+                className={`cursor-pointer rounded-2xl px-3 py-1.5 shadow-sm ${mine ? 'bg-[#2b5278] rounded-br-md' : 'bg-[#182533] rounded-bl-md'} ${selected ? 'ring-2 ring-[#6ab3f3]/60' : ''}`}>
+                {author && <p className="text-[13px] font-semibold mb-0.5" style={{ color: authorColor || TG.accent }}>{author}</p>}
+                {sticker && <div className="mb-1"><StickerBubble s={sticker} size="text-6xl" /></div>}
+                <div className="text-[15px] leading-snug whitespace-pre-wrap break-words">
+                  {text}
+                  <span className="float-right ml-3 mt-2">{time}</span>
+                </div>
+                <div className="clear-both"></div>
+              </div>
+            )}
+            {selected && actions && <div className="mt-1.5 flex flex-wrap gap-1.5 animate-fade-in">{actions}</div>}
+          </div>
+        </div>
+      );
+    }
+
+    const ActionChip = ({ icon, label, onClick, danger }) => (
+      <button type="button" onClick={onClick}
+        className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 bg-[#17212b] border border-white/5 hover:bg-[#1f2c3a] ${danger ? 'text-rose-400' : 'text-[#aab8c5]'}`}>
+        <Icon name={icon} className="w-3 h-3" />{label}
+      </button>
+    );
+
+    const DateSep = ({ children }) => (
+      <div className="flex justify-center py-1.5 sticky top-1 z-10 pointer-events-none">
+        <span className="px-3 py-0.5 rounded-full bg-[#0b1119]/70 backdrop-blur text-xs font-medium text-[#c3cfda]">{children}</span>
+      </div>
+    );
+
+    // Text box + send button (+ stickers). onSend(text, sticker) must throw an Error with a readable message on failure.
+    function Composer({ t, lang, onSend, topSlot, placeholder }) {
+      const [text, setText] = useState('');
+      const [showPicker, setShowPicker] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const ta = React.useRef(null);
+
+      const fit = () => {
+        const el = ta.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+      };
+      useEffect(fit, [text]);
+
+      const doSend = async (body, sticker) => {
+        if (busy || (!body && !sticker)) return;
+        setBusy(true);
+        try {
+          await onSend(body, sticker);
+          if (sticker) pushRecentSticker(sticker); else setText('');
+          setError('');
+          setShowPicker(false);
+        } catch (err) {
+          console.error('send', err);
+          setError((err && err.message) || t.msgSendFailed);
+        }
+        setBusy(false);
+        if (!sticker && ta.current) ta.current.focus();
+      };
+      const submit = (e) => { e.preventDefault(); doSend(text.trim().slice(0, 1000), ''); };
+      const onKey = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && window.matchMedia && window.matchMedia('(pointer: fine)').matches) submit(e);
+      };
+      const can = text.trim().length > 0;
+
+      return (
+        <div className="bg-[#17212b] border-t border-black/30 flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+          {topSlot}
+          {error && <p className="px-4 pt-2 text-xs text-rose-400">{error}</p>}
+          <form onSubmit={submit} className="flex items-end gap-1 px-2 py-2">
+            <IconBtn onClick={() => setShowPicker(!showPicker)} label="stickers" className={showPicker ? '!text-[#6ab3f3]' : ''}><Icon name="smile" className="w-6 h-6" /></IconBtn>
+            <textarea ref={ta} rows="1" maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
+              placeholder={placeholder || t.tgMsgPlaceholder}
+              className="flex-1 min-w-0 resize-none bg-transparent text-[15px] text-white placeholder-[#566879] py-2.5 px-1 focus:outline-none leading-snug" style={{ maxHeight: 140 }}></textarea>
+            <button type="submit" disabled={busy || !can} aria-label={t.replySend}
+              className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition ${can ? 'bg-[#5288c1] text-white active:scale-90' : 'text-[#4d6176]'}`}>
+              <Icon name="send" className="w-5 h-5 -ml-0.5" />
+            </button>
+          </form>
+          {showPicker && <div className="px-2 pb-2"><StickerPicker lang={lang} onPick={(s) => doSend('', s)} /></div>}
+        </div>
+      );
+    }
+
+    // Chat with one person (or one anonymous sender)
+    function ChatPane({ conv, meta, userEmail, t, lang, messaging, blocks, onBlock, onUnblock, onReport, isAnonymous, setIsAnonymous, sendNew, onBack }) {
+      const [sel, setSel] = useState(null);
+      const endRef = React.useRef(null);
+      const items = conv.items || [];
+      const blocked = !!(conv.uid && blocks[conv.uid]);
+      const isSelf = conv.uid === userEmail;
+
+      useEffect(() => {
+        if (endRef.current && endRef.current.scrollIntoView) endRef.current.scrollIntoView({ block: 'end' });
+      }, [items.length, conv.key]);
+
+      // Opening a chat marks what you received as read
+      useEffect(() => {
+        if (conv.unread > 0) messaging.markChatRead(conv.msgs);
+      }, [conv.unread, conv.key]);
+
+      const send = async (text, sticker) => {
+        if (conv.uid) return sendNew(conv.uid, text, sticker);
+        // Anonymous sender: you can only answer inside that message's thread
+        const target = conv.msgs[0];
+        if (!target || !target.tok) throw new Error(t.msgSendFailed);
+        try { await messaging.sendReply(target, text, sticker); }
+        catch (err) { throw new Error(t.msgSendFailed + (err && err.code ? ' (' + err.code + ')' : '')); }
+      };
+
+      const lastIncoming = conv.msgs.find((m) => m.kind === 'in');
+      const menu = [
+        conv.uid && !isSelf && { icon: 'ban', label: blocked ? t.unblockUser : t.blockUser, onClick: () => {
+          if (blocked) onUnblock(conv.uid);
+          else if (window.confirm(t.confirmBlock)) onBlock(conv.uid, meta.name, meta.username);
+        } },
+        (conv.uid ? !isSelf : !!lastIncoming) && { icon: 'flag', label: conv.uid ? t.reportUser : t.reportMsg, onClick: () => {
+          if (!window.confirm(t.confirmReport)) return;
+          if (conv.uid) onReport({ kind: 'user', targetUid: conv.uid, text: '', tok: '' });
+          else onReport({ kind: 'message', targetUid: '', text: (lastIncoming.text || lastIncoming.sticker || '').slice(0, 200), tok: lastIncoming.tok });
+        } },
+        conv.msgs.length > 0 && { icon: 'trash', label: t.tgDeleteChat, danger: true, onClick: () => { if (window.confirm(t.tgConfirmDelChat)) { messaging.deleteMessages(conv.msgs); onBack(); } } }
+      ];
+
+      let lastDay = '';
+      const rows = [];
+      items.forEach((it) => {
+        const day = new Date(it.ts).toDateString();
+        if (day !== lastDay) { lastDay = day; rows.push(<DateSep key={'d' + it.ts}>{dayLabel(it.ts, lang, t)}</DateSep>); }
+        const isSel = sel === it.id;
+        rows.push(
+          <Bubble key={it.id} mine={it.mine} text={it.text} sticker={it.sticker} ts={it.ts} lang={lang}
+            ghost={it.anon} selected={isSel} onClick={() => setSel(isSel ? null : it.id)}
+            actions={<>
+              {it.text && <ActionChip icon="copy" label={t.tgCopy} onClick={() => { try { navigator.clipboard.writeText(it.text); } catch (e) {} setSel(null); }} />}
+              {!it.mine && <ActionChip icon="flag" label={t.reportMsg} onClick={() => {
+                setSel(null);
+                if (window.confirm(t.confirmReport)) onReport({ kind: 'message', targetUid: it.msg.isAnon ? '' : (it.msg.fromEmail || ''), text: (it.text || it.sticker || '').slice(0, 200), tok: it.msg.tok });
+              }} />}
+              {!it.reply && <ActionChip icon="trash" danger label={t.deleteMsg} onClick={() => { setSel(null); if (window.confirm(t.confirmDelMsg)) messaging.deleteMessage(it.msg); }} />}
+            </>} />
+        );
+      });
+
+      const subtitle = meta.anon ? '' : (meta.username ? '@' + meta.username : '');
+      const topSlot = conv.uid ? (
+        <div className="px-3 pt-2 flex items-center gap-2 min-w-0">
+          <button type="button" onClick={() => setIsAnonymous(!isAnonymous)}
+            className={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 flex-shrink-0 transition ${isAnonymous ? 'bg-[#2b5278] text-white' : 'bg-white/10 text-[#aab8c5]'}`}>
+            <Icon name={isAnonymous ? 'ghost' : 'user'} className="w-3.5 h-3.5" />{isAnonymous ? t.tgAnonOn : t.tgAnonOff}
+          </button>
+          <span className="text-[11px] text-[#7f91a4] truncate">{isAnonymous ? t.privacyNoticeAnon : t.privacyNoticeIdent}</span>
+        </div>
+      ) : (
+        <p className="px-4 pt-2 text-[11px] text-[#7f91a4]">{t.tgAnonReply}</p>
+      );
+
+      return (
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+          <ChatHeader onBack={onBack}
+            avatar={<Avatar name={meta.name} picture={meta.picture} anon={meta.anon} size={40} />}
+            title={<UserName name={meta.name} info={meta.info} t={t} />}
+            subtitle={blocked ? '🚫 ' + t.blockedTitle : subtitle}>
+            <KebabMenu items={menu} label="menu" />
+          </ChatHeader>
+          <div className="flex-1 overflow-y-auto tg-chat-bg px-2 sm:px-4 py-3 space-y-1.5" onClick={(e) => { if (e.target === e.currentTarget) setSel(null); }}>
+            {items.length === 0 && (
+              <div className="h-full flex items-center justify-center">
+                <span className="px-4 py-1.5 rounded-full bg-[#0b1119]/70 text-sm text-[#c3cfda]">{t.tgFirstMessage}</span>
+              </div>
+            )}
+            {rows}
+            <div ref={endRef}></div>
+          </div>
+          {blocked ? (
+            <button type="button" onClick={() => onUnblock(conv.uid)} className="h-14 bg-[#17212b] border-t border-black/30 text-[#6ab3f3] text-sm font-semibold uppercase tracking-wide hover:bg-[#1c2a38] flex-shrink-0">{t.unblockUser}</button>
+          ) : (
+            <Composer t={t} lang={lang} onSend={send} topSlot={topSlot} />
+          )}
+        </div>
+      );
+    }
+
+    function EmptyPane({ t }) {
+      return (
+        <div className="hidden md:flex flex-1 items-center justify-center tg-chat-bg">
+          <span className="px-4 py-1.5 rounded-full bg-[#0b1119]/70 text-sm text-[#c3cfda]">{t.tgSelectChat}</span>
+        </div>
+      );
+    }
+
+    function ChatRow({ name, info, picture, anon, emoji, preview, mine, ts, unread, active, onClick, lang, t }) {
+      return (
+        <button type="button" onClick={onClick}
+          className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors ${active ? 'bg-[#2b5278]' : 'hover:bg-white/5 active:bg-white/10'}`}>
+          {emoji
+            ? <div className="w-[52px] h-[52px] rounded-full bg-[#243447] flex items-center justify-center text-2xl flex-shrink-0">{emoji}</div>
+            : <Avatar name={name} picture={picture} anon={anon} size={52} />}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-[15px] truncate">{info ? <UserName name={name} info={info} t={t} /> : name}</p>
+              {ts > 0 && <span className={`text-xs flex-shrink-0 ${active ? 'text-[#a9c9ea]' : unread > 0 ? 'text-[#6ab3f3]' : 'text-[#7f91a4]'}`}>{listTime(ts, lang)}</span>}
+            </div>
+            <div className="flex items-center justify-between gap-2 mt-0.5">
+              <p className={`text-sm truncate ${active ? 'text-[#c9dff3]' : 'text-[#7f91a4]'}`}>
+                {mine && <span className={active ? 'text-white' : 'text-[#6ab3f3]'}>{t.tgYouPrefix}</span>}{preview}
+              </p>
+              {unread > 0 && <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#5288c1] text-white text-xs font-semibold flex items-center justify-center flex-shrink-0">{unread > 99 ? '99+' : unread}</span>}
+            </div>
+          </div>
+        </button>
+      );
+    }
+
+    // ---------- Contacts / new message ----------
+    function UsersView({ userEmail, profile, adminData, lang, onOpenChat, banner }) {
+      const t = translations[lang];
+      const [query, setQuery] = useState('');
+      const [copied, setCopied] = useState(false);
+
+      const users = Object.keys(adminData).map((uid) => ({
+        id: uid,
+        name: adminData[uid].name || '?',
+        picture: adminData[uid].picture || '',
+        username: adminData[uid].username || '',
+        isYou: uid === userEmail
+      })).sort((a, b) => (a.isYou ? -1 : b.isYou ? 1 : a.name.localeCompare(b.name)));
+
+      const q = query.trim().toLowerCase().replace(/^@/, '');
+      const filtered = users.filter((u) => u.name.toLowerCase().includes(q) || u.username.toLowerCase().includes(q));
+
+      const copy = () => {
+        try { navigator.clipboard.writeText('@' + profile.username); } catch (e) {}
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1800);
+      };
+
+      return (
+        <div className="space-y-4 animate-fade-in">
+          {banner}
+          <div className="rounded-2xl bg-[#17212b] p-4 flex items-center gap-3">
+            <Avatar name={profile.name} picture={profile.picture} size={48} />
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] uppercase tracking-wider text-[#7f91a4] font-semibold">{t.tgMyUsername}</p>
+              <p className="text-base font-semibold text-[#6ab3f3] truncate">@{profile.username}</p>
+            </div>
+            <button type="button" onClick={copy} className="px-3 py-1.5 rounded-full bg-[#5288c1] text-white text-xs font-semibold flex items-center gap-1.5">
+              <Icon name={copied ? 'check' : 'copy'} className="w-3.5 h-3.5" />{copied ? t.tgCopied : t.tgCopy}
+            </button>
+          </div>
+          <p className="text-xs text-[#7f91a4] px-1">{t.tgShareHint}</p>
+
+          <div className="relative">
+            <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-[#7f91a4]"><Icon name="search" className="w-4 h-4" /></span>
+            <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.searchUsers}
+              className="w-full pl-10 pr-4 py-2.5 bg-[#17212b] rounded-full text-white placeholder-[#566879] text-sm focus:outline-none focus:ring-1 focus:ring-[#5288c1]" />
+          </div>
+
+          <div className="flex items-center justify-between px-1">
+            <p className="text-sm font-semibold text-[#6ab3f3]">{t.registeredUsers}</p>
+            <span className="text-xs text-[#7f91a4]">{users.length} {t.usersCount}</span>
+          </div>
+
+          <div className="rounded-2xl bg-[#17212b] overflow-hidden divide-y divide-black/20">
+            {filtered.length === 0 ? (
+              <div className="text-center py-12 text-[#7f91a4] text-sm">{t.noUsersFound}</div>
+            ) : filtered.map((u) => {
+              const info = getAdminInfo(adminData, u.id);
+              const disabled = u.isYou || info.suspended;
+              return (
+                <button key={u.id} type="button" disabled={disabled} onClick={() => onOpenChat(u.id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 text-left ${disabled ? 'cursor-default' : 'hover:bg-white/5 active:bg-white/10'}`}>
+                  <Avatar name={u.name} picture={u.picture} size={46} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px] font-semibold truncate">
+                      <UserName name={u.name} info={info} t={t} />
+                      {u.isYou && <span className="ml-2 text-[10px] px-2 py-0.5 rounded-full bg-[#5288c1] text-white font-bold align-middle">{t.youBadge}</span>}
+                      {info.suspended && <span className="ml-2 text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-medium align-middle">{t.suspendedBadge}</span>}
+                    </p>
+                    <p className="text-sm text-[#7f91a4] truncate">@{u.username}</p>
+                  </div>
+                  {info.rank !== 'member' && <RankBadge rank={info.rank} t={t} />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    function AdminPanel({ lang, currentEmail, adminData, onUpdateUser, onRemoveUser, announcement, onSetAnnouncement, reports, onResolveReport, onResetAll, onLock }) {
+      const t = translations[lang];
+      const registered = adminData; // live from Firestore
+      const [query, setQuery] = useState('');
+      const [annText, setAnnText] = useState((announcement && announcement.text) || '');
+
+      const entries = Object.keys(registered).map((email) => ({
+        email,
+        name: registered[email].name || email.split('@')[0],
+        username: registered[email].username || defaultUsername(email),
+        picture: registered[email].picture || '',
+        info: getAdminInfo(adminData, email)
+      }));
+
+      const q = query.trim().toLowerCase();
+      const filtered = entries.filter((u) => u.name.toLowerCase().includes(q) || u.username.includes(q));
+
+      const stats = [
+        { label: t.adminStatUsers, value: entries.length },
+        { label: t.adminStatVerified, value: entries.filter((u) => u.info.verified).length },
+        { label: t.adminStatAdmins, value: entries.filter((u) => u.info.rank === 'admin').length },
+        { label: t.adminStatSuspended, value: entries.filter((u) => u.info.suspended).length }
+      ];
+
+      const handleRemove = (email) => {
+        if (!window.confirm(t.adminConfirmRemove)) return;
+        onRemoveUser(email);
+      };
+
+      const handleReset = () => {
+        if (window.confirm(t.adminConfirmReset)) onResetAll();
+      };
+
+      return (
+        <div className="p-6 rounded-2xl bg-zinc-900/60 border border-amber-400/30 space-y-5">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="space-y-1">
+              <div className="flex items-center flex-wrap gap-2">
+                <Icon name="shield-check" className="w-5 h-5 text-amber-400" />
+                <h3 className="text-base font-semibold text-white">{t.adminPanel}</h3>
+                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-amber-400 text-black">
+                  {t.adminModeBadge}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400">{t.adminUnlockedDesc}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onLock}
+              className="py-2 px-4 bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-300 rounded-xl text-xs font-medium flex items-center space-x-2 transition-all"
+            >
+              <Icon name="lock" className="w-3.5 h-3.5" />
+              <span>{t.adminLock}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {stats.map((s) => (
+              <div key={s.label} className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800/60">
+                <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">{s.label}</p>
+                <p className="text-2xl font-bold text-white mt-1">{s.value}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Announcement */}
+          <div className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800/60 space-y-3">
+            <div className="flex items-center gap-2">
+              <Icon name="megaphone" className="w-4 h-4 text-amber-400" />
+              <h4 className="text-sm font-semibold text-white">{t.announceTitle}</h4>
+              {announcement && announcement.active && <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/10 text-emerald-300 border border-emerald-400/30">{t.announceActive}</span>}
+            </div>
+            <textarea rows="2" maxLength={300} value={annText} onChange={(e) => setAnnText(e.target.value)} placeholder={t.announcePlaceholder}
+              className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400 resize-none"></textarea>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => annText.trim() && onSetAnnouncement(annText.trim())} className="px-4 py-2 rounded-xl bg-amber-400 text-black text-xs font-semibold">{t.announcePublish}</button>
+              <button type="button" onClick={() => { setAnnText(''); onSetAnnouncement(null); }} className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-300 text-xs">{t.announceClear}</button>
+            </div>
+          </div>
+
+          {/* Reports */}
+          <div className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800/60 space-y-3">
+            <div className="flex items-center gap-2">
+              <Icon name="flag" className="w-4 h-4 text-amber-400" />
+              <h4 className="text-sm font-semibold text-white">{t.reportsTitle} ({reports.length})</h4>
+            </div>
+            {reports.length === 0 ? (
+              <p className="text-xs text-zinc-500">{t.noReports}</p>
+            ) : reports.map((r) => {
+              const rep = registered[r.reporterUid];
+              const tgt = r.targetUid ? registered[r.targetUid] : null;
+              return (
+                <div key={r.id} className="p-3 rounded-lg bg-zinc-900 border border-zinc-800 space-y-2">
+                  <p className="text-xs text-zinc-300">
+                    <span className="text-zinc-500">{t.reportBy}:</span> @{(rep && rep.username) || '?'} · <span className="text-zinc-500">{r.kind === 'user' ? t.reportReasonUser : t.reportReasonMsg}</span>
+                    {tgt ? <> · <span className="text-zinc-500">→</span> @{tgt.username}</> : (r.kind === 'message' ? <> · <span className="text-zinc-500">{t.anonymousSender}</span></> : null)}
+                  </p>
+                  {r.text && <p className="text-xs text-zinc-400 break-words">“{r.text}”</p>}
+                  <div className="flex gap-2">
+                    {r.targetUid && registered[r.targetUid] && r.targetUid !== currentEmail && (
+                      <button type="button" onClick={() => { onUpdateUser(r.targetUid, { suspended: true }); onResolveReport(r.id); }} className="px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 text-[11px]">{t.reportSuspend}</button>
+                    )}
+                    <button type="button" onClick={() => onResolveReport(r.id)} className="px-3 py-1.5 rounded-lg border border-zinc-700 text-zinc-300 text-[11px]">{t.reportDismiss}</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t.adminSearch}
+            className="w-full px-3.5 py-2.5 bg-zinc-950/60 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400 transition-all"
+          />
+
+          <div className="space-y-3">
+            {filtered.length === 0 ? (
+              <div className="text-center py-8 text-zinc-500 text-sm">{t.adminNoUsers}</div>
+            ) : (
+              filtered.map((u) => {
+                const isSelf = u.email === currentEmail;
+                return (
+                  <div key={u.email} className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800/60 space-y-4">
+                    <div className="flex items-center space-x-3 min-w-0">
+                      {u.picture ? (
+                        <img
+                          src={u.picture}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-full border border-zinc-700 object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-amber-400 font-bold flex-shrink-0">
+                          {u.name.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          <UserName name={u.name} info={u.info} t={t} />
+                          {isSelf && (
+                            <span className="ml-2 text-[10px] px-2 py-0.5 rounded-full bg-amber-400 text-black font-bold align-middle">
+                              {t.youBadge}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-zinc-500 truncate">@{u.username}</p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                          {t.adminRank}
+                        </label>
+                        <select
+                          value={hasRank(u.info.rank) ? u.info.rank : 'member'}
+                          onChange={(e) => onUpdateUser(u.email, { rank: e.target.value })}
+                          className="w-full px-3 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-sm focus:outline-none focus:border-amber-400"
+                        >
+                          {Object.keys(RANKS).map((r) => (
+                            <option key={r} value={r}>{t[RANKS[r].labelKey]}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-xs text-zinc-300">{t.adminVerified}</span>
+                          <SwitchBtn
+                            checked={!!u.info.verified}
+                            onChange={(v) => onUpdateUser(u.email, { verified: v })}
+                            onClass="bg-sky-400"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-xs text-zinc-300">{t.adminSuspend}</span>
+                          <SwitchBtn
+                            checked={!!u.info.suspended}
+                            disabled={isSelf}
+                            onChange={(v) => onUpdateUser(u.email, { suspended: v })}
+                            onClass="bg-rose-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                        {t.adminNameColor}
+                      </label>
+                      <div className="flex items-center flex-wrap gap-2">
+                        {COLOR_PRESETS.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-label={c}
+                            onClick={() => onUpdateUser(u.email, { nameColor: c })}
+                            style={{ backgroundColor: c }}
+                            className={`w-7 h-7 rounded-full border-2 ${u.info.nameColor === c ? 'border-white' : 'border-zinc-700'}`}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          aria-label={t.adminCustomColor}
+                          value={safeColor(u.info.nameColor) || '#ffffff'}
+                          onChange={(e) => onUpdateUser(u.email, { nameColor: e.target.value })}
+                          className="w-9 h-7 p-0 bg-transparent border border-zinc-700 rounded cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onUpdateUser(u.email, { nameColor: '' })}
+                          className="px-2.5 py-1 text-[11px] rounded-lg border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700 transition-colors"
+                        >
+                          {t.adminColorReset}
+                        </button>
+                      </div>
+                    </div>
+
+                    {isSelf ? (
+                      <p className="text-[11px] text-zinc-500">{t.adminCantSelf}</p>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(u.email)}
+                        className="py-2 px-4 border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 rounded-xl text-xs font-medium transition-colors"
+                      >
+                        {t.adminRemove}
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="pt-4 border-t border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-[11px] text-zinc-500">{t.adminLocalNote}</p>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="py-2 px-4 border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 rounded-xl text-xs font-medium transition-colors"
+            >
+              {t.adminResetAll}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    function SettingsView({ lang, setLang, isAnonymous, setIsAnonymous, acceptAnon, onToggleAcceptAnon, blocks, onUnblock, announcement, onSetAnnouncement, reports, onResolveReport, userEmail, authEmail, isOwner, onRemoveUserAdmin, profile, profileEdits, googlePicture, onSaveProfile, adminUnlocked, onAdminUnlock, onAdminLock, adminData, onUpdateUserAdmin, onResetAdminData }) {
+      const t = translations[lang];
+      const [savedAlert, setSavedAlert] = useState(false);
+
+      // Profile editing
+      const [displayName, setDisplayName] = useState(profile.name);
+      const [username, setUsername] = useState(profile.username);
+      const [pendingPicture, setPendingPicture] = useState(undefined); // undefined = unchanged, '' = removed
+      const [profileError, setProfileError] = useState('');
+      const [profileSavedAlert, setProfileSavedAlert] = useState(false);
+
+      // Admin gate
+      const [adminPass, setAdminPass] = useState('');
+      const [adminError, setAdminError] = useState('');
+      const handleAdminUnlock = (e) => {
+        e.preventDefault();
+        if (adminPass === ADMIN_PASSWORD) {
+          if (!isOwner) { setAdminError(t.adminNotOwner); return; }
+          setAdminPass('');
+          setAdminError('');
+          onAdminUnlock();
+        } else {
+          setAdminError(t.adminWrongPassword);
+        }
+      };
+
+      const hasCustomPhoto = pendingPicture !== undefined ? !!pendingPicture : !!profileEdits.picture;
+      const previewPicture = pendingPicture !== undefined ? (pendingPicture || googlePicture) : profile.picture;
+
+      // Resize + center-crop the chosen photo to a 256x256 JPEG so it fits in browser storage
+      const handlePhotoChange = (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        if (!file.type || file.type.indexOf('image/') !== 0) { setProfileError(t.photoInvalid); return; }
+        if (file.size > 15 * 1024 * 1024) { setProfileError(t.photoTooBig); return; }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const size = 256;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const side = Math.min(img.width, img.height);
+            const sx = (img.width - side) / 2;
+            const sy = (img.height - side) / 2;
+            canvas.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, size, size);
+            setPendingPicture(canvas.toDataURL('image/jpeg', 0.85));
+            setProfileError('');
+          };
+          img.onerror = () => setProfileError(t.photoInvalid);
+          img.src = reader.result;
+        };
+        reader.onerror = () => setProfileError(t.photoInvalid);
+        reader.readAsDataURL(file);
+      };
+
+      const handleProfileSave = async () => {
+        const name = displayName.trim();
+        const user = username.trim();
+        if (!name) { setProfileError(t.errNameEmpty); return; }
+        if (!/^[a-z0-9_.]{3,20}$/.test(user)) { setProfileError(t.errUsername); return; }
+        const others = adminData;
+        const taken = Object.keys(others).some(
+          (em) => em !== userEmail && String(others[em].username || defaultUsername(em)).toLowerCase() === user
+        );
+        if (taken) { setProfileError(t.errUsernameTaken); return; }
+        const edits = {
+          displayName: name,
+          username: user,
+          picture: pendingPicture !== undefined ? pendingPicture : (profileEdits.picture || '')
+        };
+        const res = await onSaveProfile(edits);
+        if (res !== true) { setProfileError(res === 'taken' ? t.errUsernameTaken : t.saveFailed); return; }
+        setProfileError('');
+        setPendingPicture(undefined);
+        setProfileSavedAlert(true);
+        setTimeout(() => setProfileSavedAlert(false), 3000);
+      };
+
+      const handleSave = () => {
+        setSavedAlert(true);
+        setTimeout(() => setSavedAlert(false), 3000);
+      };
+
+      return (
+        <div className="space-y-6 animate-fade-in max-w-4xl">
+          <p className="text-xs text-zinc-400">{t.settingsDesc}</p>
+
+          {savedAlert && (
+            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm flex items-center space-x-2 animate-bounce">
+              <Icon name="check-circle" className="w-5 h-5 flex-shrink-0" />
+              <span>{t.settingsSaved}</span>
+            </div>
+          )}
+
+          {profileSavedAlert && (
+            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm flex items-center space-x-2">
+              <span>✓</span>
+              <span>{t.profileSaved}</span>
+            </div>
+          )}
+
+          <div className="space-y-4">
+            {/* Profile */}
+            <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 space-y-5">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <Icon name="user" className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-white">{t.profileTitle}</h3>
+                </div>
+                <p className="text-xs text-zinc-400">{t.profileDesc}</p>
+              </div>
+
+              <div className="flex items-center gap-4">
+                {previewPicture ? (
+                  <img
+                    src={previewPicture}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-20 h-20 rounded-full border border-zinc-700 object-cover flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-20 h-20 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-amber-400 font-bold text-2xl flex-shrink-0">
+                    {(displayName || profile.name || '?').charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <label className="cursor-pointer py-2.5 px-4 bg-amber-400 hover:bg-amber-300 text-black font-semibold rounded-xl text-xs flex items-center space-x-2 transition-all active:scale-[0.99]">
+                    <Icon name="camera" className="w-4 h-4" />
+                    <span>{t.changePhoto}</span>
+                    <input type="file" accept="image/*" onChange={handlePhotoChange} className="hidden" />
+                  </label>
+                  {hasCustomPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => setPendingPicture('')}
+                      className="py-2.5 px-4 bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-300 rounded-xl text-xs font-medium transition-all"
+                    >
+                      {t.removePhoto}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 uppercase tracking-wider mb-1.5">
+                  {t.displayNameLabel}
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder={t.displayNamePlaceholder}
+                  className="w-full px-3.5 py-2.5 bg-zinc-950/60 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400 transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 uppercase tracking-wider mb-1.5">
+                  {t.usernameLabel}
+                </label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-zinc-500 text-sm">@</span>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={username}
+                    onChange={(e) => setUsername(sanitizeUsername(e.target.value))}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck="false"
+                    className="w-full pl-8 pr-4 py-2.5 bg-zinc-950/60 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400 transition-all"
+                  />
+                </div>
+                <p className="text-[11px] text-zinc-500 mt-1.5">{t.usernameHint}</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 uppercase tracking-wider mb-1.5">
+                  {t.emailReadonly}
+                </label>
+                <p className="px-3.5 py-2.5 bg-zinc-950/40 border border-zinc-800/60 rounded-xl text-zinc-500 text-sm truncate">{authEmail}</p>
+              </div>
+
+              {profileError && <p className="text-xs text-rose-400">{profileError}</p>}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleProfileSave}
+                  className="py-3 px-6 bg-amber-400 hover:bg-amber-300 text-black font-semibold rounded-xl text-sm flex items-center space-x-2 shadow-lg shadow-amber-400/20 transition-all active:scale-[0.99]"
+                >
+                  <Icon name="save" className="w-4 h-4" />
+                  <span>{t.saveProfile}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Language Control */}
+            <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <Icon name="globe" className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-white">{t.languageSetting}</h3>
+                </div>
+                <p className="text-xs text-zinc-400">{t.languageDesc}</p>
+              </div>
+
+              <div className="flex items-center space-x-2 bg-zinc-950 p-1.5 rounded-xl border border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setLang('es')}
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+                    lang === 'es'
+                      ? 'bg-amber-400 text-black shadow-md'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Español (ES)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLang('en')}
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+                    lang === 'en'
+                      ? 'bg-amber-400 text-black shadow-md'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  English (EN)
+                </button>
+              </div>
+            </div>
+
+            {/* Anonymous Messages Toggle */}
+            <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <Icon name="ghost" className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-white">{t.anonSetting}</h3>
+                </div>
+                <p className="text-xs text-zinc-400">{t.anonSettingDesc}</p>
+              </div>
+
+              <div className="flex items-center space-x-3">
+                <span className={`text-xs font-medium ${isAnonymous ? 'text-amber-400' : 'text-zinc-500'}`}>
+                  {isAnonymous ? t.enabled : t.disabled}
+                </span>
+
+                {/* Switch Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsAnonymous(!isAnonymous)}
+                  className={`relative inline-flex h-7 w-12 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    isAnonymous ? 'bg-amber-400' : 'bg-zinc-800'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-black shadow ring-0 transition duration-200 ease-in-out ${
+                      isAnonymous ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {/* Accept anonymous messages */}
+            <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 flex items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <Icon name="inbox" className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-white">{t.acceptAnonTitle}</h3>
+                </div>
+                <p className="text-xs text-zinc-400">{t.acceptAnonDesc}</p>
+              </div>
+              <SwitchBtn checked={acceptAnon} onChange={onToggleAcceptAnon} />
+            </div>
+
+            {/* Blocked users */}
+            <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 space-y-3">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <Icon name="ban" className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-white">{t.blockedTitle}</h3>
+                </div>
+                <p className="text-xs text-zinc-400">{t.blockedDesc}</p>
+              </div>
+              {Object.keys(blocks).length === 0 ? (
+                <p className="text-xs text-zinc-500">{t.noBlocked}</p>
+              ) : Object.keys(blocks).map((uid) => (
+                <div key={uid} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/60">
+                  <span className="text-sm text-zinc-200 truncate">{(adminData[uid] && adminData[uid].name) || blocks[uid].name || '?'} <span className="text-zinc-500 text-xs">@{(adminData[uid] && adminData[uid].username) || blocks[uid].username || ''}</span></span>
+                  <button type="button" onClick={() => onUnblock(uid)} className="px-3 py-1.5 rounded-lg border border-zinc-700 text-zinc-300 hover:text-white text-xs">{t.unblockUser}</button>
+                </div>
+              ))}
+            </div>
+
+            {/* Action Bar */}
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={handleSave}
+                className="py-3 px-6 bg-amber-400 hover:bg-amber-300 text-black font-semibold rounded-xl text-sm flex items-center space-x-2 shadow-lg shadow-amber-400/20 transition-all active:scale-[0.99]"
+              >
+                <Icon name="save" className="w-4 h-4" />
+                <span>{t.saveChanges}</span>
+              </button>
+            </div>
+
+            {/* Admin Panel */}
+            {adminUnlocked ? (
+              <AdminPanel
+                lang={lang}
+                currentEmail={userEmail}
+                adminData={adminData}
+                onUpdateUser={onUpdateUserAdmin}
+                onRemoveUser={onRemoveUserAdmin}
+                announcement={announcement}
+                onSetAnnouncement={onSetAnnouncement}
+                reports={reports}
+                onResolveReport={onResolveReport}
+                onResetAll={onResetAdminData}
+                onLock={onAdminLock}
+              />
+            ) : (
+              <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 space-y-4">
+                <div className="space-y-1">
+                  <div className="flex items-center space-x-2">
+                    <Icon name="lock" className="w-5 h-5 text-amber-400" />
+                    <h3 className="text-base font-semibold text-white">{t.adminPanel}</h3>
+                  </div>
+                  <p className="text-xs text-zinc-400">{t.adminLockedDesc}</p>
+                </div>
+                <form onSubmit={handleAdminUnlock} className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    value={adminPass}
+                    onChange={(e) => setAdminPass(e.target.value)}
+                    placeholder={t.adminPasswordPlaceholder}
+                    className="flex-1 px-3.5 py-2.5 bg-zinc-950/60 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400 transition-all"
+                  />
+                  <button
+                    type="submit"
+                    className="py-2.5 px-5 bg-amber-400 hover:bg-amber-300 text-black font-semibold rounded-xl text-sm transition-all active:scale-[0.99]"
+                  >
+                    {t.adminEnter}
+                  </button>
+                </form>
+                {adminError && <p className="text-xs text-rose-400">{adminError}</p>}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+
+    // ---------- Streaks ----------
+    // Un día = día en UTC-6 (hora de México), para que todos cambien de día a la vez.
+    const dayStr = (offsetDays = 0) => new Date(Date.now() - 6 * 3600e3 + offsetDays * 864e5).toISOString().slice(0, 10);
+    const pairId = (a, b) => (a < b ? a + '_' + b : b + '_' + a);
+
+    // Called after sending a NON-anonymous message. The streak grows by 1 on a day when BOTH people wrote.
+    const updateStreak = async (me, other) => {
+      const ref = db.collection('streaks').doc(pairId(me, other));
+      const today = dayStr(0), yest = dayStr(-1);
+      await db.runTransaction(async (tx) => {
+        const s = await tx.get(ref);
+        if (!s.exists) {
+          tx.set(ref, { members: [me, other].sort(), count: 0, lastDay: '', sent: { [me]: today } });
+          return;
+        }
+        const d = s.data();
+        const sent = { ...(d.sent || {}), [me]: today };
+        let count = d.count || 0, lastDay = d.lastDay || '';
+        if (sent[other] === today && lastDay !== today) {
+          count = lastDay === yest ? count + 1 : 1;
+          lastDay = today;
+        }
+        tx.update(ref, { sent, count, lastDay });
+      });
+    };
+
+    const streakView = (d, me) => {
+      const other = (d.members || []).find((m) => m !== me) || '';
+      const today = dayStr(0), yest = dayStr(-1);
+      const alive = d.lastDay === today || d.lastDay === yest;
+      const count = alive ? (d.count || 0) : 0;
+      const sent = d.sent || {};
+      return {
+        id: d.id, other, count,
+        doneToday: d.lastDay === today,
+        iSent: sent[me] === today,
+        theySent: sent[other] === today,
+        atRisk: count > 0 && d.lastDay !== today
+      };
+    };
+
+    function useStreaks(uid) {
+      const [list, setList] = useState([]);
+      useEffect(() => {
+        return db.collection('streaks').where('members', 'array-contains', uid).onSnapshot(
+          (s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
+          (e) => console.error('streaks', e)
+        );
+      }, [uid]);
+      const views = list.map((d) => streakView(d, uid)).sort((a, b) => b.count - a.count);
+      return { views, best: views.reduce((m, v) => Math.max(m, v.count), 0), atRisk: views.filter((v) => v.atRisk).length };
+    }
+
+    function StreaksView({ uid, adminData, streaks, lang, onSendTo }) {
+      const t = translations[lang];
+      const rows = streaks.views;
+      return (
+        <div className="space-y-5">
+          <div className="p-5 rounded-2xl bg-gradient-to-br from-orange-500/20 via-rose-500/10 to-zinc-900/60 border border-orange-400/30 flex items-center gap-4">
+            <div className="text-5xl sticker-pop">🔥</div>
+            <div>
+              <p className="text-3xl font-bold text-white">{streaks.best}</p>
+              <p className="text-xs text-orange-200/80">{t.bestStreak}</p>
+            </div>
+          </div>
+          <p className="text-xs text-zinc-400 leading-relaxed">{t.streakHow}</p>
+          {rows.length === 0 ? (
+            <div className="text-center py-10 text-zinc-500 text-sm">{t.noStreaks}</div>
+          ) : rows.map((v) => {
+            const u = adminData[v.other];
+            return (
+              <div key={v.id} className="p-4 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 flex items-center gap-3">
+                {u && u.picture ? (
+                  <img src={u.picture} alt="" referrerPolicy="no-referrer" className="w-11 h-11 rounded-full border border-zinc-700 object-cover flex-shrink-0" />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-amber-400 font-bold flex-shrink-0">{((u && u.name) || '?').charAt(0).toUpperCase()}</div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-white truncate">{u ? <UserName name={u.name} info={getAdminInfo(adminData, v.other)} t={t} /> : t.unknownUser}</p>
+                  <p className="text-[11px] text-zinc-500 truncate">@{(u && u.username) || ''}</p>
+                  <div className="flex flex-wrap gap-1.5 mt-1.5 text-[10px]">
+                    <span className={`px-2 py-0.5 rounded-full border ${v.iSent ? 'border-emerald-400/30 text-emerald-300 bg-emerald-400/10' : 'border-zinc-700 text-zinc-400'}`}>{t.streakYou} {v.iSent ? '✓' : '·'}</span>
+                    <span className={`px-2 py-0.5 rounded-full border ${v.theySent ? 'border-emerald-400/30 text-emerald-300 bg-emerald-400/10' : 'border-zinc-700 text-zinc-400'}`}>{t.streakThem} {v.theySent ? '✓' : '·'}</span>
+                    {v.atRisk && <span className="px-2 py-0.5 rounded-full border border-amber-400/30 text-amber-300 bg-amber-400/10">⏳ {t.streakAtRisk}</span>}
+                  </div>
+                </div>
+                <div className="text-center flex-shrink-0">
+                  <p className={`text-2xl font-bold ${v.count > 0 ? 'text-orange-400' : 'text-zinc-600'}`}>{v.count > 0 ? '🔥' : '💤'} {v.count}</p>
+                  <button type="button" onClick={() => onSendTo(v.other)} className="mt-1 px-2.5 py-1 rounded-lg bg-amber-400 text-black text-[11px] font-semibold">{t.streakSend}</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    // ---------- Groups ----------
+    const GROUP_EMOJIS = ['👥', '🔥', '🎮', '🎵', '⚽', '🍕', '📚', '💼', '🎉', '🐱'];
+    const MAX_GROUP = 20;
+
+    function useGroups(uid) {
+      const [groups, setGroups] = useState([]);
+      useEffect(() => {
+        return db.collection('groups').where('members', 'array-contains', uid).onSnapshot(
+          (s) => setGroups(s.docs.map((d) => {
+            const x = d.data({ serverTimestamps: 'estimate' });
+            return { id: d.id, name: x.name || '', emoji: x.emoji || '👥', ownerUid: x.ownerUid, members: x.members || [], ts: tsMillis(x.ts) };
+          }).sort((a, b) => b.ts - a.ts)),
+          (e) => console.error('groups', e)
+        );
+      }, [uid]);
+      return groups;
+    }
+
+    function PersonRow({ u, right }) {
+      return (
+        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-800/60">
+          {u.picture ? (
+            <img src={u.picture} alt="" referrerPolicy="no-referrer" className="w-8 h-8 rounded-full border border-zinc-700 object-cover flex-shrink-0" />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-amber-400 font-bold text-xs flex-shrink-0">{(u.name || '?').charAt(0).toUpperCase()}</div>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-sm text-white truncate">{u.name || '?'}</p>
+            <p className="text-[11px] text-zinc-500 truncate">@{u.username}</p>
+          </div>
+          {right}
+        </div>
+      );
+    }
+
+    function GroupCreate({ uid, adminData, lang, onCancel, onCreated }) {
+      const t = translations[lang];
+      const [name, setName] = useState('');
+      const [emoji, setEmoji] = useState('👥');
+      const [picked, setPicked] = useState({});
+      const [query, setQuery] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const others = Object.keys(adminData).filter((id) => id !== uid && !adminData[id].suspended)
+        .map((id) => ({ id, ...adminData[id] }))
+        .filter((u) => (u.name + ' ' + u.username).toLowerCase().includes(query.trim().toLowerCase()));
+      const count = Object.keys(picked).length;
+      const submit = async (e) => {
+        e.preventDefault();
+        const n = name.trim();
+        if (!n) { setError(t.groupNameEmpty); return; }
+        if (count + 1 > MAX_GROUP) { setError(t.groupTooMany); return; }
+        setBusy(true);
+        try {
+          const ref = await db.collection('groups').add({ name: n.slice(0, 30), emoji, ownerUid: uid, members: [uid, ...Object.keys(picked)], ts: serverTs() });
+          onCreated(ref.id);
+        } catch (err) {
+          console.error('create group', err);
+          setError(t.msgSendFailed + (err && err.code ? ' (' + err.code + ')' : ''));
+          setBusy(false);
+        }
+      };
+      return (
+        <form onSubmit={submit} className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-semibold text-white">{t.groupNew}</h3>
+            <button type="button" onClick={onCancel} className="text-xs text-zinc-400 underline">{t.cancel}</button>
+          </div>
+          <input type="text" maxLength={30} value={name} onChange={(e) => setName(e.target.value)} placeholder={t.groupNamePlaceholder}
+            className="w-full px-3.5 py-2.5 bg-zinc-950/60 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400" />
+          <div className="flex flex-wrap gap-2">
+            {GROUP_EMOJIS.map((e) => (
+              <button key={e} type="button" onClick={() => setEmoji(e)} className={`w-10 h-10 rounded-xl text-xl ${emoji === e ? 'bg-amber-400' : 'bg-zinc-900 border border-zinc-800'}`}>{e}</button>
+            ))}
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-zinc-300 uppercase tracking-wider">{t.groupPickMembers} ({count})</p>
+            <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.searchUsers}
+              className="w-full px-3.5 py-2 bg-zinc-950/60 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400" />
+            <div className="space-y-1.5 max-h-64 overflow-y-auto">
+              {others.map((u) => (
+                <PersonRow key={u.id} u={u} right={
+                  <input type="checkbox" checked={!!picked[u.id]} onChange={() => setPicked((p) => { const n = { ...p }; if (n[u.id]) delete n[u.id]; else n[u.id] = true; return n; })} className="w-5 h-5 accent-amber-400" />
+                } />
+              ))}
+              {others.length === 0 && <p className="text-xs text-zinc-500 py-3 text-center">{t.noUsersFound}</p>}
+            </div>
+          </div>
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+          <button type="submit" disabled={busy} className="w-full py-3 bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-black font-semibold rounded-xl text-sm">{t.groupCreate}</button>
+        </form>
+      );
+    }
+
+
+    function GroupChat({ group, uid, adminData, lang, onBack }) {
+      const t = translations[lang];
+      const [msgs, setMsgs] = useState([]);
+      const [showMembers, setShowMembers] = useState(false);
+      const endRef = React.useRef(null);
+      const isOwner = group.ownerUid === uid;
+      const ref = db.collection('groups').doc(group.id);
+
+      useEffect(() => {
+        return ref.collection('messages').orderBy('ts', 'desc').limit(100).onSnapshot((s) => {
+          setMsgs(s.docs.map((d) => {
+            const x = d.data({ serverTimestamps: 'estimate' });
+            return { id: d.id, text: x.text || '', sticker: x.sticker || '', fromUid: x.fromUid, ts: tsMillis(x.ts) };
+          }).reverse());
+        }, (e) => console.error('group msgs', e));
+      }, [group.id]);
+      useEffect(() => { if (endRef.current && endRef.current.scrollIntoView) endRef.current.scrollIntoView({ block: 'end' }); }, [msgs.length]);
+
+      const send = async (body, sticker) => {
+        const doc = { fromUid: uid, ts: serverTs() };
+        if (body) doc.text = body.slice(0, 500);
+        if (sticker) doc.sticker = sticker;
+        try { await ref.collection('messages').add(doc); }
+        catch (err) { throw new Error(t.msgSendFailed + (err && err.code ? ' (' + err.code + ')' : '')); }
+      };
+      const addMember = (id) => ref.update({ members: firebase.firestore.FieldValue.arrayUnion(id) }).catch((e) => window.alert(t.saveFailed + ' (' + e.code + ')'));
+      const removeMember = (id) => ref.update({ members: firebase.firestore.FieldValue.arrayRemove(id) }).catch((e) => window.alert(t.saveFailed + ' (' + e.code + ')'));
+      const leave = async () => { if (window.confirm(t.groupConfirmLeave)) { try { await ref.update({ members: firebase.firestore.FieldValue.arrayRemove(uid) }); onBack(); } catch (e) { window.alert(t.saveFailed + ' (' + e.code + ')'); } } };
+      const del = async () => { if (window.confirm(t.groupConfirmDelete)) { try { await ref.delete(); onBack(); } catch (e) { window.alert(t.saveFailed + ' (' + e.code + ')'); } } };
+      const nonMembers = Object.keys(adminData).filter((id) => group.members.indexOf(id) === -1 && !adminData[id].suspended);
+
+      let lastDay = '';
+      const rows = [];
+      msgs.forEach((m) => {
+        const day = new Date(m.ts).toDateString();
+        if (day !== lastDay) { lastDay = day; rows.push(<DateSep key={'d' + m.id}>{dayLabel(m.ts, lang, t)}</DateSep>); }
+        const mine = m.fromUid === uid;
+        const u = adminData[m.fromUid];
+        rows.push(
+          <Bubble key={m.id} mine={mine} text={m.text} sticker={m.sticker} ts={m.ts} lang={lang}
+            author={mine ? '' : (u ? u.name : t.unknownUser)}
+            authorColor={safeColor(getAdminInfo(adminData, m.fromUid).nameColor)} />
+        );
+      });
+
+      return (
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+          <ChatHeader onBack={onBack} onTitleClick={() => setShowMembers(!showMembers)}
+            avatar={<div className="w-10 h-10 rounded-full bg-[#243447] flex items-center justify-center text-xl flex-shrink-0">{group.emoji}</div>}
+            title={group.name}
+            subtitle={group.members.length + ' ' + t.groupMembers}>
+            <IconBtn onClick={() => setShowMembers(!showMembers)} label={t.groupMembers}><Icon name="users" className="w-6 h-6" /></IconBtn>
+          </ChatHeader>
+
+          {showMembers && (
+            <div className="p-3 bg-[#17212b] border-b border-black/30 space-y-2 max-h-72 overflow-y-auto animate-fade-in">
+              {group.members.map((id) => {
+                const u = adminData[id] || { name: t.unknownUser, username: '' };
+                return <PersonRow key={id} u={u} right={
+                  id === group.ownerUid ? <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400 text-black font-bold">{t.groupOwner}</span>
+                    : (isOwner ? <button type="button" onClick={() => removeMember(id)} className="text-[11px] text-rose-400">{t.groupRemove}</button> : null)
+                } />;
+              })}
+              {isOwner && group.members.length < MAX_GROUP && nonMembers.length > 0 && (
+                <div className="pt-2 space-y-1.5">
+                  <p className="text-[10px] uppercase tracking-wider text-[#7f91a4] font-semibold">{t.groupAdd}</p>
+                  {nonMembers.map((id) => <PersonRow key={id} u={adminData[id]} right={<button type="button" onClick={() => addMember(id)} className="text-[11px] text-amber-400">+ {t.groupAddBtn}</button>} />)}
+                </div>
+              )}
+              <div className="pt-2">
+                {isOwner
+                  ? <button type="button" onClick={del} className="px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 text-xs">{t.groupDelete}</button>
+                  : <button type="button" onClick={leave} className="px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 text-xs">{t.groupLeave}</button>}
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto tg-chat-bg px-2 sm:px-4 py-3 space-y-1.5">
+            {msgs.length === 0 && (
+              <div className="h-full flex items-center justify-center">
+                <span className="px-4 py-1.5 rounded-full bg-[#0b1119]/70 text-sm text-[#c3cfda]">{t.groupNoMsgs}</span>
+              </div>
+            )}
+            {rows}
+            <div ref={endRef}></div>
+          </div>
+
+          <Composer t={t} lang={lang} onSend={send} placeholder={t.groupMsgPlaceholder} />
+        </div>
+      );
+    }
+
+    function GroupsView({ uid, adminData, groups, lang, onOpen, startCreate }) {
+      const t = translations[lang];
+      const [view, setView] = useState(startCreate ? 'create' : 'list');
+      if (view === 'create') {
+        return <GroupCreate uid={uid} adminData={adminData} lang={lang} onCancel={() => setView('list')} onCreated={onOpen} />;
+      }
+      return (
+        <div className="space-y-4">
+          <button type="button" onClick={() => setView('create')} className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-black font-semibold rounded-xl text-sm">＋ {t.groupNew}</button>
+          {groups.length === 0 ? (
+            <div className="text-center py-10 text-zinc-500 text-sm">{t.noGroups}</div>
+          ) : (
+            <div className="rounded-2xl bg-[#17212b] overflow-hidden divide-y divide-black/20">
+              {groups.map((g) => (
+                <ChatRow key={g.id} emoji={g.emoji} name={g.name} lang={lang} t={t} ts={0} unread={0}
+                  preview={g.members.length + ' ' + t.groupMembers + (g.ownerUid === uid ? ' · ' + t.groupOwner : '')}
+                  onClick={() => onOpen(g.id)} />
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ---------- Main screen (Telegram layout) ----------
+    function DashboardScreen({ blocks, onBlock, onUnblock, onReport, announcement, onSetAnnouncement, reports, onResolveReport, acceptAnon, onToggleAcceptAnon, userEmail, authEmail, isOwner, onRemoveUserAdmin, userProfile, profile, profileEdits, onSaveProfile, adminData, onUpdateUserAdmin, onResetAdminData, onLogout, lang, setLang, isAnonymous, setIsAnonymous }) {
+      const t = translations[lang];
+      const [openKey, setOpenKey] = useState(null); // 'u:<uid>' | 'a:<tok>' | 'g:<groupId>'
+      const [page, setPage] = useState('chats');    // chats | contacts | newmsg | streaks | groups | newgroup | stickers | settings
+      const [drawer, setDrawer] = useState(false);
+      const [query, setQuery] = useState('');
+      const [pendingSticker, setPendingSticker] = useState('');
+      const [copied, setCopied] = useState(false);
+      const [adminUnlocked, setAdminUnlocked] = useState(false); // locks again on logout or reload
+      const myAdmin = getAdminInfo(adminData, userEmail);
+      const messaging = useMessaging(userEmail);
+      const streaks = useStreaks(userEmail);
+      const groups = useGroups(userEmail);
+      const [annSeen, setAnnSeen] = useState(() => readJSON('dashAnnSeen', 0));
+      const showAnn = announcement && announcement.active && announcement.text && announcement.ts > annSeen;
+
+      useEffect(() => {
+        document.title = (messaging.unreadTotal > 0 ? '(' + messaging.unreadTotal + ') ' : '') + t.tgChats;
+      }, [messaging.unreadTotal, lang]);
+
+      // ----- sending -----
+      const sendNew = async (toUid, body, sticker) => {
+        const target = adminData[toUid];
+        if (!target) throw new Error(t.msgUserNotFound);
+        if (isAnonymous && target.acceptAnon === false) throw new Error(t.msgNoAnon);
+        const id = db.collection('inboxes').doc().id;
+        const tok = newTok();
+        const inboxDoc = { text: body || '', ts: serverTs(), isAnon: !!isAnonymous, read: false, tok };
+        if (sticker) inboxDoc.sticker = sticker;
+        if (!isAnonymous) {
+          inboxDoc.fromUid = userEmail;
+          inboxDoc.fromName = profile.name;
+          inboxDoc.fromUsername = profile.username;
+        }
+        const outboxDoc = { text: body || '', ts: serverTs(), isAnon: !!isAnonymous, tok, toUid, toName: target.name || '', toUsername: target.username || '' };
+        if (sticker) outboxDoc.sticker = sticker;
+        try {
+          const batch = db.batch();
+          batch.set(db.collection('inboxes').doc(toUid).collection('messages').doc(id), inboxDoc);
+          batch.set(db.collection('outboxes').doc(userEmail).collection('messages').doc(id), outboxDoc);
+          await batch.commit();
+        } catch (err) {
+          console.error('send', err);
+          throw new Error(err && err.code === 'permission-denied' ? t.msgDenied : t.msgSendFailed + (err && err.code ? ' (' + err.code + ')' : ''));
+        }
+        if (!isAnonymous) updateStreak(userEmail, toUid).catch((e) => console.error('streak', e));
+      };
+
+      // ----- navigation -----
+      const openChat = (key) => { setPage('chats'); setDrawer(false); setOpenKey(key); };
+      const openPerson = async (uid) => {
+        if (pendingSticker) {
+          const s = pendingSticker;
+          setPendingSticker('');
+          try { await sendNew(uid, '', s); pushRecentSticker(s); } catch (e) { window.alert(e.message); }
+        }
+        openChat('u:' + uid);
+      };
+      const goPage = (p) => { setDrawer(false); setPage(p); };
+      const copyUsername = () => {
+        try { navigator.clipboard.writeText('@' + profile.username); } catch (e) {}
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1800);
+      };
+
+      // ----- chat list -----
+      const convs = buildConvs(messaging);
+      const metaOf = (c) => {
+        if (!c.uid) return { name: t.anonymousSender, username: '', picture: '', anon: true, info: DEFAULT_ADMIN_INFO };
+        const r = adminData[c.uid];
+        return { name: (r && r.name) || c.snapName || t.unknownUser, username: (r && r.username) || c.snapUser || '', picture: (r && r.picture) || '', anon: false, info: getAdminInfo(adminData, c.uid) };
+      };
+      const q = query.trim().toLowerCase().replace(/^@/, '');
+      const rows = [
+        ...convs.map((c) => ({ kind: 'conv', key: c.key, ts: c.ts, c, meta: metaOf(c) })),
+        ...groups.map((g) => ({ kind: 'group', key: 'g:' + g.id, ts: g.ts, g }))
+      ].filter((r) => {
+        if (!q) return true;
+        const hay = r.kind === 'group' ? r.g.name : r.meta.name + ' ' + r.meta.username;
+        return hay.toLowerCase().includes(q);
+      }).sort((a, b) => b.ts - a.ts);
+
+      // ----- open pane -----
+      let pane = <EmptyPane t={t} />;
+      if (openKey && openKey.indexOf('g:') === 0) {
+        const g = groups.find((x) => 'g:' + x.id === openKey);
+        if (g) pane = <GroupChat key={openKey} group={g} uid={userEmail} adminData={adminData} lang={lang} onBack={() => setOpenKey(null)} />;
+      } else if (openKey) {
+        let c = convs.find((x) => x.key === openKey);
+        if (!c && openKey.indexOf('u:') === 0) c = { key: openKey, uid: openKey.slice(2), msgs: [], items: [], unread: 0, snapName: '', snapUser: '' };
+        if (c) pane = <ChatPane key={openKey} conv={c} meta={metaOf(c)} userEmail={userEmail} t={t} lang={lang} messaging={messaging}
+          blocks={blocks} onBlock={onBlock} onUnblock={onUnblock} onReport={onReport}
+          isAnonymous={isAnonymous} setIsAnonymous={setIsAnonymous} sendNew={sendNew} onBack={() => setOpenKey(null)} />;
+      }
+
+      if (openKey && pane.type === EmptyPane) {
+        pane = (
+          <div className="flex-1 flex flex-col min-w-0">
+            <ChatHeader onBack={() => setOpenKey(null)} avatar={null} title={t.loadingApp} />
+            <div className="flex-1 tg-chat-bg"></div>
+          </div>
+        );
+      }
+
+      // ----- side drawer -----
+      const drawerItems = [
+        { icon: 'users', label: t.groupNew, onClick: () => goPage('newgroup') },
+        { icon: 'user', label: t.tgContacts, onClick: () => goPage('contacts') },
+        { icon: 'message-square', label: t.railGroups, onClick: () => goPage('groups') },
+        { icon: 'flame', label: t.friendsStreaks, badge: streaks.atRisk, onClick: () => goPage('streaks') },
+        { icon: 'smile', label: t.railStickers, onClick: () => goPage('stickers') },
+        { icon: 'settings', label: t.railSettings, onClick: () => goPage('settings') }
+      ];
+      const drawerEl = (
+        <>
+          <div onClick={() => setDrawer(false)} className={`fixed inset-0 z-40 bg-black/60 transition-opacity duration-200 ${drawer ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}></div>
+          <aside className={`fixed left-0 top-0 bottom-0 z-50 w-[290px] max-w-[85vw] bg-[#17212b] flex flex-col shadow-2xl shadow-black/60 transition-transform duration-200 ease-out ${drawer ? 'translate-x-0' : '-translate-x-full'}`} aria-hidden={!drawer}>
+            <div className="px-5 pt-8 pb-4 bg-gradient-to-b from-[#2b5278] to-[#1f3b57]">
+              <Avatar name={profile.name} picture={profile.picture} size={64} />
+              <p className="mt-3 font-semibold text-base truncate"><UserName name={profile.name} info={myAdmin} t={t} /></p>
+              <button type="button" onClick={copyUsername} className="mt-0.5 flex items-center gap-1.5 text-sm text-[#a9c9ea] hover:text-white max-w-full">
+                <span className="truncate">@{profile.username}</span>
+                <Icon name={copied ? 'check' : 'copy'} className="w-3.5 h-3.5 flex-shrink-0" />
+              </button>
+            </div>
+            <nav className="flex-1 overflow-y-auto py-2">
+              {drawerItems.map((it) => (
+                <button key={it.label} type="button" onClick={it.onClick} className="w-full flex items-center gap-5 px-5 py-3 text-[15px] hover:bg-white/5 active:bg-white/10 text-left">
+                  <Icon name={it.icon} className="w-6 h-6 text-[#7f91a4]" />
+                  <span className="flex-1">{it.label}</span>
+                  {it.badge > 0 && <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#5288c1] text-xs font-semibold flex items-center justify-center">{it.badge}</span>}
+                </button>
+              ))}
+            </nav>
+            <div className="border-t border-black/30 py-2">
+              <button type="button" onClick={onLogout} className="w-full flex items-center gap-5 px-5 py-3 text-[15px] text-rose-400 hover:bg-white/5 text-left">
+                <Icon name="log-out" className="w-6 h-6" /><span>{t.logout}</span>
+              </button>
+            </div>
+          </aside>
+        </>
+      );
+
+      // ----- secondary pages -----
+      if (page !== 'chats') {
+        const titles = { contacts: t.tgContacts, newmsg: t.tgNewMessage, streaks: t.friendsStreaks, groups: t.railGroups, newgroup: t.groupNew, stickers: t.stickersTitle, settings: t.settingsTitle };
+        let body = null;
+        if (page === 'contacts' || page === 'newmsg') {
+          body = <UsersView userEmail={userEmail} profile={profile} adminData={adminData} lang={lang} onOpenChat={openPerson}
+            banner={pendingSticker ? <div className="rounded-2xl bg-[#17212b] p-4 flex items-center gap-3"><StickerBubble s={pendingSticker} size="text-5xl" /><p className="text-sm text-[#c3cfda]">{t.tgPickRecipient}</p></div> : null} />;
+        } else if (page === 'streaks') {
+          body = <StreaksView uid={userEmail} adminData={adminData} streaks={streaks} lang={lang} onSendTo={(uid) => { setIsAnonymous(false); openPerson(uid); }} />;
+        } else if (page === 'groups' || page === 'newgroup') {
+          body = <GroupsView key={page} uid={userEmail} adminData={adminData} groups={groups} lang={lang} startCreate={page === 'newgroup'} onOpen={(id) => openChat('g:' + id)} />;
+        } else if (page === 'stickers') {
+          body = <StickersView lang={lang} onUseSticker={(s) => { setPendingSticker(s); setPage('newmsg'); }} />;
+        } else if (page === 'settings') {
+          body = (
+            <SettingsView lang={lang} setLang={setLang} isAnonymous={isAnonymous} setIsAnonymous={setIsAnonymous}
+              acceptAnon={acceptAnon} onToggleAcceptAnon={onToggleAcceptAnon} blocks={blocks} onUnblock={onUnblock}
+              announcement={announcement} onSetAnnouncement={onSetAnnouncement} reports={reports} onResolveReport={onResolveReport}
+              userEmail={userEmail} authEmail={authEmail} isOwner={isOwner} onRemoveUserAdmin={onRemoveUserAdmin}
+              profile={profile} profileEdits={profileEdits} googlePicture={(userProfile && userProfile.picture) || ''}
+              onSaveProfile={onSaveProfile} adminUnlocked={adminUnlocked} onAdminUnlock={() => setAdminUnlocked(true)}
+              onAdminLock={() => setAdminUnlocked(false)} adminData={adminData} onUpdateUserAdmin={onUpdateUserAdmin}
+              onResetAdminData={onResetAdminData} />
+          );
+        }
+        return (
+          <div className="tg fixed inset-0 flex bg-[#0e1621] text-white overflow-hidden">
+            {drawerEl}
+            <div className="flex-1 flex flex-col min-w-0">
+              <div className="h-14 flex items-center gap-2 px-2 bg-[#17212b] border-b border-black/30 flex-shrink-0">
+                <IconBtn onClick={() => { setPendingSticker(''); setPage('chats'); }} label="back"><Icon name="arrow-left" className="w-6 h-6" /></IconBtn>
+                <h1 className="text-lg font-semibold truncate">{titles[page]}</h1>
+              </div>
+              <div className="flex-1 overflow-y-auto">
+                <div className="max-w-2xl mx-auto p-4 pb-16">{body}</div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // ----- chats screen -----
+      return (
+        <div className="tg fixed inset-0 flex bg-[#0e1621] text-white overflow-hidden">
+          {drawerEl}
+
+          {/* Left column: chat list */}
+          <section className={`${openKey ? 'hidden md:flex' : 'flex'} relative flex-col w-full md:w-[380px] md:flex-shrink-0 bg-[#17212b] md:border-r md:border-black/40 min-h-0`}>
+            <div className="h-14 flex items-center gap-2 px-2 flex-shrink-0">
+              <IconBtn onClick={() => setDrawer(true)} label={t.menu}><Icon name="menu" className="w-6 h-6" /></IconBtn>
+              <div className="relative flex-1">
+                <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-[#7f91a4]"><Icon name="search" className="w-4 h-4" /></span>
+                <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.tgSearch}
+                  className="w-full h-10 pl-10 pr-9 bg-[#242f3d] rounded-full text-sm text-white placeholder-[#7f91a4] focus:outline-none focus:ring-1 focus:ring-[#5288c1]" />
+                {query && (
+                  <button type="button" onClick={() => setQuery('')} aria-label="clear" className="absolute inset-y-0 right-2 flex items-center text-[#7f91a4] hover:text-white"><Icon name="x" className="w-4 h-4" /></button>
+                )}
+              </div>
+            </div>
+
+            {showAnn && (
+              <div className="mx-2 mb-1 px-3 py-2 rounded-xl bg-[#242f3d] flex items-start gap-2.5">
+                <Icon name="megaphone" className="w-4 h-4 text-[#6ab3f3] flex-shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-[10px] uppercase tracking-wider font-bold text-[#6ab3f3]">{t.announcementLabel}</p>
+                  <p className="text-sm text-[#dbe7f3] break-words">{announcement.text}</p>
+                </div>
+                <button type="button" onClick={() => { setAnnSeen(announcement.ts); writeJSON('dashAnnSeen', announcement.ts); }} className="text-[#7f91a4] hover:text-white" aria-label={t.dismiss}><Icon name="x" className="w-4 h-4" /></button>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto">
+              {rows.length === 0 ? (
+                <div className="px-8 py-16 text-center">
+                  <div className="mx-auto w-20 h-20 rounded-full bg-[#242f3d] flex items-center justify-center text-[#6ab3f3]"><Icon name="message-square" className="w-9 h-9" /></div>
+                  <p className="mt-5 font-semibold">{q ? t.noUsersFound : t.tgNoChats}</p>
+                  {!q && <p className="mt-1.5 text-sm text-[#7f91a4] leading-relaxed">{t.tgNoChatsDesc}</p>}
+                  {!q && (
+                    <button type="button" onClick={copyUsername} className="mt-5 px-4 py-2 rounded-full bg-[#5288c1] text-white text-sm font-semibold inline-flex items-center gap-2">
+                      <Icon name={copied ? 'check' : 'copy'} className="w-4 h-4" />@{profile.username}
+                    </button>
+                  )}
+                </div>
+              ) : rows.map((r) => {
+                if (r.kind === 'group') {
+                  return <ChatRow key={r.key} emoji={r.g.emoji} name={r.g.name} lang={lang} t={t} ts={0} unread={0}
+                    preview={r.g.members.length + ' ' + t.groupMembers} active={openKey === r.key} onClick={() => openChat(r.key)} />;
+                }
+                const last = r.c.last;
+                return <ChatRow key={r.key} name={r.meta.name} info={r.meta.info} picture={r.meta.picture} anon={r.meta.anon} lang={lang} t={t}
+                  preview={last ? (last.text || last.sticker) : ''} mine={!!last && last.mine} ts={r.ts} unread={r.c.unread}
+                  active={openKey === r.key} onClick={() => openChat(r.key)} />;
+              })}
+            </div>
+
+            <button type="button" onClick={() => { setPendingSticker(''); setPage('newmsg'); }} aria-label={t.tgNewMessage} title={t.tgNewMessage}
+              className="absolute right-4 bottom-4 w-14 h-14 rounded-full bg-[#5288c1] hover:bg-[#6397d2] text-white flex items-center justify-center shadow-xl shadow-black/50 active:scale-90 transition">
+              <Icon name="pencil" className="w-6 h-6" />
+            </button>
+          </section>
+
+          {/* Right column: open conversation */}
+          <section className={`${openKey ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 min-h-0 flex-col`}>
+            {pane}
+          </section>
+        </div>
+      );
+    }
+
+    function App() {
+      const [authState, setAuthState] = useState('loading'); // loading | out | in
+      const [authUser, setAuthUser] = useState(null);
+      const [registered, setRegistered] = useState({});
+      const [isOwner, setIsOwner] = useState(false);
+      const [loginError, setLoginError] = useState('');
+      const [blocks, setBlocks] = useState({});
+      const [announcement, setAnnouncement] = useState(null);
+      const [reports, setReports] = useState([]);
+      const [lang, setLang] = useState('es'); // Default: Spanish
+      const [isAnonymous, setIsAnonymous] = useState(true); // Default: Anonymous enabled
+      const t = translations[lang];
+
+      // Firebase session
+      useEffect(() => {
+        if (!fbReady) { setAuthState('out'); return; }
+        return auth.onAuthStateChanged(async (u) => {
+          if (!u) { setAuthUser(null); setIsOwner(false); setRegistered({}); setAuthState('out'); return; }
+          try {
+            const data = await ensureUserDoc(u);
+            if (data.suspended) {
+              setLoginError(t.accountSuspended);
+              await auth.signOut();
+              return;
+            }
+            setLoginError('');
+            setAuthUser({ uid: u.uid, email: u.email || '', photo: u.photoURL || '', name: u.displayName || '' });
+            setAuthState('in');
+          } catch (e) {
+            console.error('login', e);
+            setLoginError(t.fbDbError + (e && e.code ? ' (' + e.code + ')' : ''));
+            await auth.signOut();
+          }
+        });
+      }, []);
+
+      // Live users list + owner check
+      const uid = authUser ? authUser.uid : null;
+      useEffect(() => {
+        if (!uid) return;
+        let cancelled = false;
+        const unsub = db.collection('users').onSnapshot((snap) => {
+          const m = {};
+          snap.forEach((d) => {
+            const x = d.data();
+            m[d.id] = {
+              name: x.name || '', username: x.username || '', picture: x.picture || '',
+              joined: tsToDate(x.joined), rank: x.rank || 'member', verified: !!x.verified,
+              nameColor: x.nameColor || '', suspended: !!x.suspended, acceptAnon: x.acceptAnon !== false
+            };
+          });
+          setRegistered(m);
+        }, (e) => console.error('users', e));
+        db.collection('adminCheck').doc('ping').get()
+          .then(() => { if (!cancelled) setIsOwner(true); })
+          .catch(() => { if (!cancelled) setIsOwner(false); });
+        const unsubBlocks = db.collection('blocks').doc(uid).collection('list').onSnapshot((snap) => {
+          const m = {};
+          snap.forEach((d) => { m[d.id] = d.data(); });
+          setBlocks(m);
+        }, (e) => console.error('blocks', e));
+        const unsubAnn = db.collection('meta').doc('announcement').onSnapshot((d) => {
+          if (!d.exists) { setAnnouncement(null); return; }
+          const x = d.data({ serverTimestamps: 'estimate' });
+          setAnnouncement({ text: x.text || '', active: !!x.active, ts: tsMillis(x.ts) });
+        }, (e) => console.error('announcement', e));
+        return () => { cancelled = true; unsub(); unsubBlocks(); unsubAnn(); };
+      }, [uid]);
+
+      // Reports are only readable by the owner account
+      useEffect(() => {
+        if (!uid || !isOwner) { setReports([]); return; }
+        return db.collection('reports').orderBy('ts', 'desc').limit(50).onSnapshot((snap) => {
+          setReports(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })));
+        }, (e) => console.error('reports', e));
+      }, [uid, isOwner]);
+
+      // If an admin suspends you while you are inside, you are signed out
+      useEffect(() => {
+        if (uid && registered[uid] && registered[uid].suspended) {
+          setLoginError(t.accountSuspended);
+          auth.signOut();
+        }
+      }, [uid, registered]);
+
+      const handleGoogleLogin = async () => {
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        try {
+          await auth.signInWithPopup(provider);
+        } catch (e) {
+          if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+          if (e.code === 'auth/popup-blocked') { await auth.signInWithRedirect(provider); return; }
+          throw e;
+        }
+      };
+
+      const handleLogout = () => { if (auth) auth.signOut(); };
+
+      // ----- Admin actions (Firestore rules only allow the owner account) -----
+      const handleUpdateUserAdmin = async (targetUid, patch) => {
+        const clean = cleanAdminPatch(patch);
+        if (!Object.keys(clean).length) return;
+        try { await db.collection('users').doc(targetUid).update(clean); }
+        catch (e) { console.error('admin update', e); window.alert(t.saveFailed + (e.code ? ' (' + e.code + ')' : '')); }
+      };
+      const handleRemoveUserAdmin = async (targetUid) => {
+        try {
+          const batch = db.batch();
+          batch.delete(db.collection('users').doc(targetUid));
+          const un = registered[targetUid] && registered[targetUid].username;
+          if (un) batch.delete(db.collection('usernames').doc(un));
+          await batch.commit();
+        } catch (e) { console.error('admin remove', e); window.alert(t.saveFailed + (e.code ? ' (' + e.code + ')' : '')); }
+      };
+      const handleResetAdminData = async () => {
+        try {
+          const ids = Object.keys(registered);
+          for (let i = 0; i < ids.length; i += 400) {
+            const batch = db.batch();
+            ids.slice(i, i + 400).forEach((id) => batch.update(db.collection('users').doc(id), { rank: 'member', verified: false, nameColor: '', suspended: false }));
+            await batch.commit();
+          }
+        } catch (e) { console.error('admin reset', e); window.alert(t.saveFailed + (e.code ? ' (' + e.code + ')' : '')); }
+      };
+
+      const handleBlock = async (target, name, username) => {
+        try { await db.collection('blocks').doc(uid).collection('list').doc(target).set({ ts: serverTs(), name: name || '', username: username || '' }); }
+        catch (e) { console.error('block', e); window.alert(t.saveFailed + (e.code ? ' (' + e.code + ')' : '')); }
+      };
+      const handleUnblock = async (target) => {
+        try { await db.collection('blocks').doc(uid).collection('list').doc(target).delete(); }
+        catch (e) { console.error('unblock', e); }
+      };
+      const handleReport = async (r) => {
+        try {
+          await db.collection('reports').add({ reporterUid: uid, kind: r.kind, targetUid: r.targetUid || '', text: r.text || '', tok: r.tok || '', ts: serverTs() });
+          window.alert(t.reportSent);
+        } catch (e) { console.error('report', e); window.alert(t.saveFailed + (e.code ? ' (' + e.code + ')' : '')); }
+      };
+      const handleResolveReport = async (id) => {
+        try { await db.collection('reports').doc(id).delete(); } catch (e) { console.error('resolve', e); }
+      };
+      const handleSetAnnouncement = async (text) => {
+        try {
+          if (text) await db.collection('meta').doc('announcement').set({ text, active: true, ts: serverTs() });
+          else await db.collection('meta').doc('announcement').set({ text: '', active: false, ts: serverTs() });
+        } catch (e) { console.error('announce', e); window.alert(t.saveFailed + (e.code ? ' (' + e.code + ')' : '')); }
+      };
+      const handleToggleAcceptAnon = async (v) => {
+        try { await db.collection('users').doc(uid).update({ acceptAnon: !!v }); }
+        catch (e) { console.error('acceptAnon', e); window.alert(t.saveFailed + (e.code ? ' (' + e.code + ')' : '')); }
+      };
+
+      // ----- Profile -----
+      const me = authUser ? registered[authUser.uid] : null;
+      const profile = authUser ? {
+        name: (me && me.name) || authUser.name || 'Usuario',
+        picture: me ? me.picture : authUser.photo,
+        username: (me && me.username) || ''
+      } : { name: '', picture: '', username: '' };
+      const hasCustomPic = !!(me && me.picture && me.picture !== authUser.photo);
+      const profileEdits = { picture: hasCustomPic ? me.picture : '' };
+
+      const handleSaveProfile = async (edits) => {
+        if (!me) return 'error';
+        const newPic = edits.picture || authUser.photo || '';
+        try {
+          const batch = db.batch();
+          if (me.username !== edits.username) {
+            const s = await db.collection('usernames').doc(edits.username).get();
+            if (s.exists && s.data().uid !== authUser.uid) return 'taken';
+            batch.delete(db.collection('usernames').doc(me.username));
+            batch.set(db.collection('usernames').doc(edits.username), { uid: authUser.uid });
+          }
+          batch.update(db.collection('users').doc(authUser.uid), { name: edits.displayName, username: edits.username, picture: newPic });
+          await batch.commit();
+          return true;
+        } catch (e) {
+          console.error('save profile', e);
+          return 'error';
+        }
+      };
+
+      // Si tu usuario viejo salía del correo (p. ej. juanperez), se cambia una sola vez por uno nuevo basado en tu nombre.
+      const migrated = React.useRef(false);
+      useEffect(() => {
+        if (migrated.current || !authUser || !me || !me.username) return;
+        if (!isEmailDerivedUsername(me.username, authUser.email)) { migrated.current = true; return; }
+        migrated.current = true;
+        (async () => {
+          for (let i = 0; i < 5; i++) {
+            const res = await handleSaveProfile({ displayName: me.name || 'Usuario', username: makeUsername(me.name || authUser.name), picture: hasCustomPic ? me.picture : '' });
+            if (res !== 'taken') return;
+          }
+        })();
+      }, [authUser, me && me.username]);
+
+      if (authState === 'loading') {
+        return <div className="min-h-screen bg-[#0e1621] flex items-center justify-center text-[#7f91a4] text-sm">{t.loadingApp}</div>;
+      }
+
+      return (
+        <React.Fragment>
+          {authState !== 'in' || !authUser ? (
+            <LoginScreen onGoogleLogin={handleGoogleLogin} loginError={loginError} lang={lang} />
+          ) : (
+            <DashboardScreen
+              blocks={blocks}
+              onBlock={handleBlock}
+              onUnblock={handleUnblock}
+              onReport={handleReport}
+              announcement={announcement}
+              onSetAnnouncement={handleSetAnnouncement}
+              reports={reports}
+              onResolveReport={handleResolveReport}
+              acceptAnon={!me || me.acceptAnon !== false}
+              onToggleAcceptAnon={handleToggleAcceptAnon}
+              userEmail={authUser.uid}
+              authEmail={authUser.email}
+              isOwner={isOwner}
+              onLogout={handleLogout}
+              profile={profile}
+              profileEdits={profileEdits}
+              onSaveProfile={handleSaveProfile}
+              adminData={registered}
+              onUpdateUserAdmin={handleUpdateUserAdmin}
+              onRemoveUserAdmin={handleRemoveUserAdmin}
+              onResetAdminData={handleResetAdminData}
+              userProfile={{ name: authUser.name, picture: authUser.photo }}
+              lang={lang}
+              setLang={setLang}
+              isAnonymous={isAnonymous}
+              setIsAnonymous={setIsAnonymous}
+            />
+          )}
+        </React.Fragment>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
